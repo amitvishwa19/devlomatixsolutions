@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from'react';
+import { useState, useEffect } from'react';
 import { 
  X, 
  User, 
@@ -24,7 +24,7 @@ import {
 import { toast } from 'sonner';
 import { createCandidateAction } from '../_actions/candidate-actions';
 
-export const CandidateModal = ({ isOpen, onClose, workspaceId, onSuccess }) => {
+export const CandidateModal = ({ isOpen, onClose, workspaceId, onSuccess, initialData = null }) => {
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [formData, setFormData] = useState({
         name: '',
@@ -34,6 +34,17 @@ export const CandidateModal = ({ isOpen, onClose, workspaceId, onSuccess }) => {
         summary: '',
         skills: ''
     });
+
+    useEffect(() => {
+        if (isOpen && initialData) {
+            setFormData((prev) => ({
+                ...prev,
+                name: initialData.name || prev.name || '',
+                email: initialData.email || prev.email || '',
+                phone: initialData.phone || prev.phone || '',
+            }));
+        }
+    }, [isOpen, initialData]);
 
     const handleSubmit = async (e) => {
         e.preventDefault();

@@ -132,6 +132,7 @@ export const getSidebarNavItems = (workspaceId) => {
                 { title: "Jobs", icon: "handshake", url: `${baseAtsPath}/jobs` },
                 { title: "Candidates", icon: "user-search", url: `${baseAtsPath}/candidates` },
                 { title: "Pipeline", icon: "git-merge", url: `${baseAtsPath}/pipeline` },
+                { title: "Message", icon: "message-square", url: `${baseAtsPath}/messages` },
                 { title: "Analytics", icon: "bar-chart-3", url: `${baseAtsPath}/analytics` },
                 { title: "Settings", icon: "settings", url: `${baseAtsPath}/settings` },
             ],

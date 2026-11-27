@@ -65,6 +65,7 @@ const ROUTE_LABELS = {
     setting: { label: 'Settings', icon: Settings },
     flowbyte: { label: 'Automation', icon: Layers },
     hireflow: { label: 'HireFlow ATS', icon: Users },
+    messages: { label: 'Message', icon: MessageSquare },
     ecommerce: { label: 'E-Commerce', icon: Building2 },
     chat: { label: 'Chat Studio', icon: Bot },
     provider: { label: 'AI Providers', icon: Bot },
