@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useParams, useRouter } from 'next/navigation';
 import {
@@ -15,6 +15,8 @@ import {
     MapPin,
     ExternalLink,
     ChevronRight,
+    ChevronDown,
+    ChevronsUpDown,
     Users,
     CheckCircle2,
     Clock,
@@ -115,6 +117,7 @@ export default function TalentDatabasePage() {
     const [selectedStatus, setSelectedStatus] = useState("all");
     const [selectedScoreFilter, setSelectedScoreFilter] = useState("all");
     const [viewMode, setViewMode] = useState("list");
+    const [expandedJobIds, setExpandedJobIds] = useState({});
 
     const { data: candidates, isLoading, mutate } = useSWR(
         workspaceId ? ['candidates', workspaceId] : null,
@@ -352,6 +355,7 @@ export default function TalentDatabasePage() {
             resumeUrl: c.resumeUrl || null,
             departmentName,
             departmentId,
+            applications: c.applications || [],
             allDepartments: c.applications?.map(a => a.job?.category?.name || a.job?.department || "General").filter(Boolean) || [],
             allDepartmentIds: c.applications?.map(a => a.job?.categoryId || a.job?.category?.id).filter(Boolean) || [],
             allStages: c.applications?.map(a => (a.stage || '').toUpperCase()).filter(Boolean) || [primaryApp?.stage?.toUpperCase() || "APPLIED"]
@@ -398,6 +402,377 @@ export default function TalentDatabasePage() {
         (searchQuery.trim() ? 1 : 0);
 
     const activeDepartment = departments?.find(d => d.id === selectedDepartment);
+
+    // Group filtered candidates by Job
+    const jobGroups = useMemo(() => {
+        const groupMap = new Map();
+
+        filteredTalents.forEach((talent) => {
+            const apps = Array.isArray(talent.applications) ? talent.applications : [];
+
+            if (apps.length === 0) {
+                if (!groupMap.has('unassigned')) {
+                    groupMap.set('unassigned', {
+                        id: 'unassigned',
+                        title: 'General Talent Pool',
+                        departmentName: 'Unassigned',
+                        departmentColor: null,
+                        status: 'POOL',
+                        location: 'All Locations',
+                        type: '',
+                        candidates: []
+                    });
+                }
+                groupMap.get('unassigned').candidates.push(talent);
+                return;
+            }
+
+            apps.forEach((app) => {
+                const job = app.job;
+                const jobId = job?.id || app.jobId || 'unassigned';
+                const jobDeptName = job?.category?.name || job?.department || 'General';
+                const jobDeptId = job?.categoryId || job?.category?.id || null;
+                const appStage = (app.stage || talent.status || 'APPLIED').toUpperCase();
+
+                // If filtering by department or stage, ensure this specific application matches
+                if (selectedDepartment !== 'all') {
+                    const deptMatch =
+                        jobDeptId === selectedDepartment ||
+                        jobDeptName.toLowerCase() === selectedDepartment.toLowerCase();
+                    if (!deptMatch) return;
+                }
+                if (selectedStatus !== 'all' && appStage !== selectedStatus.toUpperCase()) {
+                    return;
+                }
+
+                if (!groupMap.has(jobId)) {
+                    groupMap.set(jobId, {
+                        id: jobId,
+                        title: job?.title || 'Untitled Position',
+                        departmentName: jobDeptName,
+                        departmentColor: job?.category?.color || null,
+                        status: job?.status || 'OPEN',
+                        location: job?.location || 'Remote',
+                        type: job?.type || '',
+                        candidates: []
+                    });
+                }
+
+                groupMap.get(jobId).candidates.push({
+                    ...talent,
+                    status: appStage,
+                    role: job?.title || talent.role,
+                    departmentName: jobDeptName,
+                    applied: new Date(app.createdAt || talent.applied).toLocaleDateString()
+                });
+            });
+        });
+
+        const groups = Array.from(groupMap.values()).map((g) => {
+            const stageCounts = g.candidates.reduce((acc, c) => {
+                const key = (c.status || 'APPLIED').toUpperCase();
+                acc[key] = (acc[key] || 0) + 1;
+                return acc;
+            }, {});
+            return { ...g, stageCounts };
+        });
+
+        // Sort: active jobs by candidate count desc, General Talent Pool at bottom
+        return groups.sort((a, b) => {
+            if (a.id === 'unassigned') return 1;
+            if (b.id === 'unassigned') return -1;
+            return b.candidates.length - a.candidates.length;
+        });
+    }, [filteredTalents, selectedDepartment, selectedStatus]);
+
+    const toggleJobExpand = (jobId) => {
+        setExpandedJobIds(prev => ({
+            ...prev,
+            [jobId]: !prev[jobId]
+        }));
+    };
+
+    const areAllExpanded = jobGroups.length > 0 && jobGroups.every(g => !!expandedJobIds[g.id]);
+
+    const toggleAllJobs = () => {
+        if (areAllExpanded) {
+            setExpandedJobIds({});
+        } else {
+            const next = {};
+            jobGroups.forEach(g => { next[g.id] = true; });
+            setExpandedJobIds(next);
+        }
+    };
+
+    const getJobStatusBadgeStyle = (jobStatus) => {
+        const s = (jobStatus || '').toUpperCase();
+        if (s === 'OPEN') return 'bg-emerald-500/10 text-emerald-500 border-emerald-500/30';
+        if (s === 'CLOSED') return 'bg-rose-500/10 text-rose-500 border-rose-500/30';
+        if (s === 'DRAFT') return 'bg-blue-500/10 text-blue-500 border-blue-500/30';
+        return 'bg-muted/40 text-muted-foreground border-border/40';
+    };
+
+    const renderCandidateActionsMenu = (candidate) => (
+        <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+                <Button variant="ghost" size="icon" className="h-7 w-7 rounded-md opacity-60 hover:opacity-100">
+                    <MoreHorizontal size={14} />
+                </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="rounded-md border-border/40 bg-card/90 backdrop-blur-xl">
+                <DropdownMenuItem
+                    className="font-bold text-xs cursor-pointer"
+                    onClick={() => {
+                        setSelectedCandidateId(candidate.id);
+                        setIsDetailsModalOpen(true);
+                    }}
+                >
+                    <ExternalLink size={13} className="mr-2" /> View Profile
+                </DropdownMenuItem>
+                {candidate.resumeUrl && (
+                    <DropdownMenuItem
+                        className="font-bold text-xs cursor-pointer"
+                        onClick={() => window.open(candidate.resumeUrl, '_blank')}
+                    >
+                        <FileText size={13} className="mr-2" /> View Resume
+                    </DropdownMenuItem>
+                )}
+                <DropdownMenuItem
+                    className="font-bold text-xs cursor-pointer text-primary focus:text-primary"
+                    onClick={() => handleOpenScoreModal(candidate)}
+                >
+                    <Sparkles size={13} className="mr-2" /> Update AI Score
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                    className="font-bold text-xs cursor-pointer"
+                    onClick={() => handleOpenAddContact(candidate)}
+                >
+                    <Users size={13} className="mr-2 text-primary" /> Add to Contact
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                    className="font-bold text-xs text-destructive focus:text-destructive focus:bg-destructive/10 flex items-center cursor-pointer"
+                    onClick={() => setCandidateToDelete(candidate)}
+                >
+                    <Trash2 size={13} className="mr-2" /> Delete Candidate
+                </DropdownMenuItem>
+            </DropdownMenuContent>
+        </DropdownMenu>
+    );
+
+    const renderCandidateTable = (list, groupId) => (
+        <div className="border-t border-border/30 bg-background/30 overflow-x-auto">
+            <Table>
+                <TableHeader className="bg-muted/60">
+                    <TableRow className="border-border/30 hover:bg-transparent">
+                        <TableHead className="text-[10px] py-3 px-6">Candidate</TableHead>
+                        <TableHead className="text-[10px] py-3 text-center">AI Score</TableHead>
+                        <TableHead className="text-[10px] py-3">Stage</TableHead>
+                        <TableHead className="text-[10px] py-3">Location</TableHead>
+                        <TableHead className="text-[10px] py-3">Applied</TableHead>
+                        <TableHead className="text-[10px] py-3 text-right px-6">Action</TableHead>
+                    </TableRow>
+                </TableHeader>
+                <TableBody>
+                    {list.map((candidate) => (
+                        <TableRow key={`${groupId}_${candidate.id}`} className="border-border/20 group hover:bg-primary/5 transition-colors">
+                            <TableCell className="py-3 px-6">
+                                <div className="flex items-center gap-3">
+                                    <Avatar className="h-8 w-8 border border-primary/20">
+                                        <AvatarFallback className="bg-primary/5 text-primary text-[10px]">
+                                            {getInitials(candidate.name)}
+                                        </AvatarFallback>
+                                    </Avatar>
+                                    <div>
+                                        <p
+                                            className="text-xs font-semibold cursor-pointer hover:text-primary transition-colors"
+                                            onClick={() => {
+                                                setSelectedCandidateId(candidate.id);
+                                                setIsDetailsModalOpen(true);
+                                            }}
+                                        >
+                                            {candidate.name}
+                                        </p>
+                                        <p className="text-[10px] text-muted-foreground font-bold truncate max-w-[180px] opacity-60">{candidate.email}</p>
+                                    </div>
+                                </div>
+                            </TableCell>
+                            <TableCell className="text-center">
+                                <button
+                                    type="button"
+                                    onClick={() => handleOpenScoreModal(candidate)}
+                                    className={`group/score inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[10px] font-semibold border transition-all cursor-pointer shadow-xs ${candidate.rawScore === null
+                                        ? 'bg-amber-500/10 hover:bg-amber-500/20 text-amber-500 border-amber-500/30 hover:border-amber-500/50'
+                                        : 'bg-primary/10 hover:bg-primary/20 text-primary border-primary/20 hover:border-primary/40'
+                                        }`}
+                                    title="Click to update AI Score"
+                                >
+                                    <Sparkles size={11} className={`group-hover/score:scale-110 transition-transform ${candidate.rawScore === null ? 'text-amber-500 animate-pulse' : 'text-primary'}`} />
+                                    <span>{candidate.score}</span>
+                                    {candidate.rawScore !== null ? (
+                                        <span className="text-[9px] opacity-60">({candidate.rawScore}%)</span>
+                                    ) : (
+                                        <span className="text-[9px] opacity-75 underline decoration-amber-500/50">Rate</span>
+                                    )}
+                                    <Edit3 size={10} className="opacity-0 group-hover/score:opacity-100 transition-opacity ml-0.5" />
+                                </button>
+                            </TableCell>
+                            <TableCell>
+                                <Badge variant="outline" className={`${getStageBadgeStyle(candidate.status)} text-[9px] font-bold uppercase tracking-wider`}>
+                                    {candidate.status}
+                                </Badge>
+                            </TableCell>
+                            <TableCell>
+                                <div className="flex items-center gap-1.5 text-[11px] font-bold text-muted-foreground/60">
+                                    <MapPin size={12} /> {candidate.location}
+                                </div>
+                            </TableCell>
+                            <TableCell>
+                                <div className="flex items-center gap-1.5 text-[11px] font-bold text-muted-foreground/60">
+                                    <Clock size={12} /> {candidate.applied}
+                                </div>
+                            </TableCell>
+                            <TableCell className="text-right px-6">
+                                <div className="flex items-center justify-end gap-1.5">
+                                    <Button
+                                        variant="ghost"
+                                        size="icon"
+                                        className="h-7 w-7 rounded-md opacity-50 hover:opacity-100 hover:bg-primary hover:text-white transition-all shadow-none"
+                                        onClick={() => {
+                                            setSelectedCandidateId(candidate.id);
+                                            setIsDetailsModalOpen(true);
+                                        }}
+                                        title="View Profile"
+                                    >
+                                        <ExternalLink size={14} />
+                                    </Button>
+                                    {candidate.resumeUrl && (
+                                        <Button
+                                            variant="ghost"
+                                            size="icon"
+                                            className="h-7 w-7 rounded-md opacity-50 hover:opacity-100 hover:bg-emerald-500 hover:text-white transition-all shadow-none"
+                                            onClick={() => window.open(candidate.resumeUrl, '_blank')}
+                                            title="View Resume"
+                                        >
+                                            <FileText size={14} />
+                                        </Button>
+                                    )}
+                                    {renderCandidateActionsMenu(candidate)}
+                                </div>
+                            </TableCell>
+                        </TableRow>
+                    ))}
+                </TableBody>
+            </Table>
+        </div>
+    );
+
+    const renderCandidateGrid = (list, groupId) => (
+        <div className="p-4 border-t border-border/30 bg-background/20 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-3">
+            {list.map((candidate) => (
+                <Card key={`${groupId}_${candidate.id}`} className="border-border/40 bg-card/40 backdrop-blur-xl rounded-xl overflow-hidden shadow-sm hover:border-primary/30 hover:shadow-md transition-all group cursor-default h-full flex flex-col">
+                    <CardHeader className="p-3 pb-2 flex flex-row items-center justify-between space-y-0 gap-2 border-b border-border/10">
+                        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                            <Avatar className="h-9 w-9 border border-primary/20 shadow-xs shrink-0">
+                                <AvatarFallback className="bg-primary/10 text-primary text-xs font-bold">
+                                    {getInitials(candidate.name)}
+                                </AvatarFallback>
+                            </Avatar>
+                            <div className="min-w-0 flex-1">
+                                <h3
+                                    className="text-xs font-bold text-foreground group-hover:text-primary transition-colors truncate cursor-pointer"
+                                    title={candidate.name}
+                                    onClick={() => {
+                                        setSelectedCandidateId(candidate.id);
+                                        setIsDetailsModalOpen(true);
+                                    }}
+                                >
+                                    {candidate.name}
+                                </h3>
+                                <p className="text-[10px] text-muted-foreground truncate" title={candidate.email}>
+                                    {candidate.email}
+                                </p>
+                            </div>
+                        </div>
+                        <div className="flex flex-col items-end gap-1 shrink-0">
+                            <button
+                                type="button"
+                                onClick={() => handleOpenScoreModal(candidate)}
+                                className={`group/score flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold border transition-all cursor-pointer shadow-xs ${candidate.rawScore === null
+                                    ? 'bg-amber-500/10 hover:bg-amber-500/20 text-amber-500 border-amber-500/30 hover:border-amber-500/50'
+                                    : 'bg-primary/10 hover:bg-primary/20 text-primary border-primary/20 hover:border-primary/40'
+                                    }`}
+                                title="Click to update AI Score"
+                            >
+                                <Sparkles size={9} className={candidate.rawScore === null ? 'text-amber-500' : 'text-primary'} />
+                                <span>{candidate.score}</span>
+                            </button>
+                            <Badge variant="outline" className={`${getStageBadgeStyle(candidate.status)} text-[9px] px-1.5 py-0 font-bold uppercase tracking-wider h-4 leading-none`}>
+                                {candidate.status}
+                            </Badge>
+                        </div>
+                    </CardHeader>
+                    <CardContent className="p-3 pt-2 flex-1 flex flex-col gap-2">
+                        <div className="flex items-center justify-between text-[10px] text-muted-foreground/70">
+                            <div className="flex items-center gap-1 truncate max-w-[130px]" title={candidate.location}>
+                                <MapPin size={11} className="shrink-0" />
+                                <span className="truncate">{candidate.location}</span>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                                <Clock size={11} />
+                                <span>{candidate.applied}</span>
+                            </div>
+                        </div>
+
+                        <div className="flex flex-wrap gap-1 items-center min-h-[20px]">
+                            {candidate.tags && candidate.tags.length > 0 ? (
+                                <>
+                                    {candidate.tags.slice(0, 3).map((tag, i) => (
+                                        <Badge key={i} variant="outline" className="h-5 rounded px-1.5 py-0 text-[10px] font-medium border-border/40 bg-muted/20 text-muted-foreground truncate max-w-[100px]">
+                                            {tag}
+                                        </Badge>
+                                    ))}
+                                    {candidate.tags.length > 3 && (
+                                        <span className="text-[9px] font-mono font-semibold text-muted-foreground bg-muted/30 px-1 py-0.5 rounded border border-border/30">
+                                            +{candidate.tags.length - 3}
+                                        </span>
+                                    )}
+                                </>
+                            ) : (
+                                <span className="text-[10px] text-muted-foreground/40 italic">No skills tagged</span>
+                            )}
+                        </div>
+
+                        <div className="mt-auto pt-2 border-t border-border/20 flex items-center gap-1.5">
+                            <Button
+                                variant="outline"
+                                size="sm"
+                                className="flex-1 h-7 rounded-md text-[10px] font-semibold border-border/40 hover:bg-primary/10 hover:text-primary transition-all px-2"
+                                onClick={() => {
+                                    setSelectedCandidateId(candidate.id);
+                                    setIsDetailsModalOpen(true);
+                                }}
+                            >
+                                <span>View Profile</span>
+                                <ExternalLink size={10} className="ml-1 opacity-50" />
+                            </Button>
+                            {candidate.resumeUrl && (
+                                <Button
+                                    variant="ghost"
+                                    size="icon"
+                                    className="w-7 h-7 rounded-md opacity-60 hover:opacity-100 hover:text-emerald-500"
+                                    title="View Resume"
+                                    onClick={() => window.open(candidate.resumeUrl, '_blank')}
+                                >
+                                    <FileText size={13} />
+                                </Button>
+                            )}
+                            {renderCandidateActionsMenu(candidate)}
+                        </div>
+                    </CardContent>
+                </Card>
+            ))}
+        </div>
+    );
 
     return (
         <div className="flex flex-col flex-1 gap-3.5 p-4 animate-in fade-in duration-500 overflow-hidden">
@@ -594,16 +969,23 @@ export default function TalentDatabasePage() {
                     </div>
                 </div>
 
-                {/* Secondary Bar: Result Count & Active Filter Tags */}
+                {/* Secondary Bar: Result Count & Expand/Collapse + Active Filter Tags */}
                 <div className="flex items-center justify-between text-[11px] text-muted-foreground px-1 pt-0.5 border-t border-border/20">
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-3">
                         <span className="font-semibold text-foreground/80">
-                            Showing {filteredTalents.length} of {talents.length} {talents.length === 1 ? 'candidate' : 'candidates'}
+                            Showing {jobGroups.length} {jobGroups.length === 1 ? 'job' : 'jobs'} · {filteredTalents.length} of {talents.length} {talents.length === 1 ? 'candidate' : 'candidates'}
                         </span>
-                        {activeFilterCount > 0 && (
-                            <span className="text-[10px] text-muted-foreground opacity-60">
-                                (filtered from total pool)
-                            </span>
+                        {jobGroups.length > 0 && (
+                            <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                onClick={toggleAllJobs}
+                                className="h-6 px-2 text-[10px] font-semibold text-primary hover:bg-primary/10 rounded-md gap-1"
+                            >
+                                <ChevronsUpDown className="w-3 h-3" />
+                                {areAllExpanded ? 'Collapse All' : 'Expand All'}
+                            </Button>
                         )}
                     </div>
 
@@ -638,362 +1020,103 @@ export default function TalentDatabasePage() {
                 </div>
             </div>
 
-
-
-            {/* Talent List/Grid */}
+            {/* Job-Wise Expandable Candidate List */}
             <div className='flex-1 min-h-0 w-full'>
                 <ScrollArea className='h-[72vh] rounded-md pr-1'>
-                    <AnimatePresence mode="wait">
-                        {viewMode === 'list' ? (
-                            <motion.div
-                                key="list"
-                                initial={{ opacity: 0, x: -20 }}
-                                animate={{ opacity: 1, x: 0 }}
-                                exit={{ opacity: 0, x: 20 }}
-                                transition={{ duration: 0.2 }}
-                                className="bg-card/30 backdrop-blur-xl rounded-md border border-border/40 overflow-hidden"
-                            >
-                                <Table>
-                                    <TableHeader className="bg-muted/90 backdrop-blur-md sticky top-0 z-10">
-                                        <TableRow className="border-border/40 hover:bg-transparent">
-                                            <TableHead className="text-[10px] py-5 px-6">Candidate</TableHead>
-                                            <TableHead className="text-[10px] py-5">Role</TableHead>
-                                            <TableHead className="text-[10px] py-5 text-center">AI Score</TableHead>
-                                            <TableHead className="text-[10px] py-5">Stage</TableHead>
-                                            <TableHead className="text-[10px] py-5">Location</TableHead>
-                                            <TableHead className="text-[10px] py-5">Applied</TableHead>
-                                            <TableHead className="text-[10px] py-5 text-right px-6">Action</TableHead>
-                                        </TableRow>
-                                    </TableHeader>
-                                    <TableBody>
-                                        {filteredTalents.map((candidate) => (
-                                            <TableRow key={candidate.id} className="border-border/20 group hover:bg-primary/5 transition-colors">
-                                                <TableCell className="py-4 px-6">
-                                                    <div className="flex items-center gap-3">
-                                                        <Avatar className="h-9 w-9 border border-primary/20">
-                                                            <AvatarFallback className="bg-primary/5 text-primary text-[10px]">
-                                                                {getInitials(candidate.name)}
-                                                            </AvatarFallback>
-                                                        </Avatar>
-                                                        <div>
-                                                            <p className="text-xs">{candidate.name}</p>
-                                                            <p className="text-[10px] text-muted-foreground font-bold truncate max-w-[150px] opacity-60">{candidate.email}</p>
-                                                        </div>
-                                                    </div>
-                                                </TableCell>
-                                                <TableCell>
-                                                    <div>
-                                                        <p className="text-xs font-bold opacity-90">{candidate.role}</p>
-                                                        <p className="text-[10px] text-muted-foreground font-medium opacity-60">{candidate.departmentName}</p>
-                                                    </div>
-                                                </TableCell>
-                                                <TableCell className="text-center">
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => handleOpenScoreModal(candidate)}
-                                                        className={`group/score inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[10px] font-semibold border transition-all cursor-pointer shadow-xs ${candidate.rawScore === null
-                                                            ? 'bg-amber-500/10 hover:bg-amber-500/20 text-amber-500 border-amber-500/30 hover:border-amber-500/50'
-                                                            : 'bg-primary/10 hover:bg-primary/20 text-primary border-primary/20 hover:border-primary/40'
-                                                            }`}
-                                                        title="Click to update AI Score"
-                                                    >
-                                                        <Sparkles size={11} className={`group-hover/score:scale-110 transition-transform ${candidate.rawScore === null ? 'text-amber-500 animate-pulse' : 'text-primary'}`} />
-                                                        <span>{candidate.score}</span>
-                                                        {candidate.rawScore !== null ? (
-                                                            <span className="text-[9px] opacity-60">({candidate.rawScore}%)</span>
-                                                        ) : (
-                                                            <span className="text-[9px] opacity-75 underline decoration-amber-500/50">Rate</span>
-                                                        )}
-                                                        <Edit3 size={10} className="opacity-0 group-hover/score:opacity-100 transition-opacity ml-0.5" />
-                                                    </button>
-                                                </TableCell>
-                                                <TableCell>
-                                                    <Badge variant="outline" className={`${getStageBadgeStyle(candidate.status)} text-[9px] font-bold uppercase tracking-wider`}>
-                                                        {candidate.status}
-                                                    </Badge>
-                                                </TableCell>
-                                                <TableCell>
-                                                    <div className="flex items-center gap-1.5 text-[11px] font-bold text-muted-foreground/60">
-                                                        <MapPin size={12} /> {candidate.location}
-                                                    </div>
-                                                </TableCell>
-                                                <TableCell>
-                                                    <div className="flex items-center gap-1.5 text-[11px] font-bold text-muted-foreground/60">
-                                                        <Clock size={12} /> {candidate.applied}
-                                                    </div>
-                                                </TableCell>
-                                                <TableCell className="text-right px-6">
-                                                    <div className="flex items-center justify-end gap-2">
-                                                        <Button
-                                                            variant="ghost"
-                                                            size="icon"
-                                                            className="h-8 w-8 rounded-md opacity-40 hover:opacity-100 hover:bg-primary hover:text-white transition-all shadow-none"
-                                                            onClick={() => {
-                                                                setSelectedCandidateId(candidate.id);
-                                                                setIsDetailsModalOpen(true);
-                                                            }}
-                                                        >
-                                                            <ExternalLink size={14} />
-                                                        </Button>
-                                                        {candidate.resumeUrl && (
-                                                            <Button
-                                                                variant="ghost"
-                                                                size="icon"
-                                                                className="h-8 w-8 rounded-md opacity-40 hover:opacity-100 hover:bg-emerald-500 hover:text-white transition-all shadow-none"
-                                                                onClick={() => window.open(candidate.resumeUrl, '_blank')}
-                                                                title="View Resume"
-                                                            >
-                                                                <FileText size={14} />
-                                                            </Button>
-                                                        )}
-                                                        <DropdownMenu>
-                                                            <DropdownMenuTrigger asChild>
-                                                                <Button variant="ghost" size="icon" className="h-8 w-8 rounded-md opacity-40 hover:opacity-100">
-                                                                    <MoreHorizontal size={14} />
-                                                                </Button>
-                                                            </DropdownMenuTrigger>
-                                                            <DropdownMenuContent align="end" className="rounded-md border-border/40 bg-card/90 backdrop-blur-xl">
-                                                                <DropdownMenuItem
-                                                                    className="font-bold text-xs cursor-pointer"
-                                                                    onClick={() => {
-                                                                        setSelectedCandidateId(candidate.id);
-                                                                        setIsDetailsModalOpen(true);
-                                                                    }}
-                                                                >
-                                                                    <ExternalLink size={13} className="mr-2" /> View Profile
-                                                                </DropdownMenuItem>
-                                                                {candidate.resumeUrl && (
-                                                                    <DropdownMenuItem
-                                                                        className="font-bold text-xs cursor-pointer"
-                                                                        onClick={() => window.open(candidate.resumeUrl, '_blank')}
-                                                                    >
-                                                                        <FileText size={13} className="mr-2" /> View Resume
-                                                                    </DropdownMenuItem>
-                                                                )}
-                                                                <DropdownMenuItem
-                                                                    className="font-bold text-xs cursor-pointer text-primary focus:text-primary"
-                                                                    onClick={() => handleOpenScoreModal(candidate)}
-                                                                >
-                                                                    <Sparkles size={13} className="mr-2" /> Update AI Score
-                                                                </DropdownMenuItem>
-                                                                <DropdownMenuItem
-                                                                    className="font-bold text-xs cursor-pointer"
-                                                                    onClick={() => handleOpenAddContact(candidate)}
-                                                                >
-                                                                    <Users size={13} className="mr-2 text-primary" /> Add to Contact
-                                                                </DropdownMenuItem>
-                                                                <DropdownMenuItem
-                                                                    className="font-bold text-xs text-destructive focus:text-destructive focus:bg-destructive/10 flex items-center cursor-pointer"
-                                                                    onClick={() => setCandidateToDelete(candidate)}
-                                                                >
-                                                                    <Trash2 size={13} className="mr-2" /> Delete Candidate
-                                                                </DropdownMenuItem>
-                                                            </DropdownMenuContent>
-                                                        </DropdownMenu>
-                                                    </div>
-                                                </TableCell>
-                                            </TableRow>
-                                        ))}
-                                    </TableBody>
-                                </Table>
-                            </motion.div>
-                        ) : (
-                            <motion.div
-                                key="grid"
-                                initial={{ opacity: 0, scale: 0.98 }}
-                                animate={{ opacity: 1, scale: 1 }}
-                                exit={{ opacity: 0, scale: 0.98 }}
-                                transition={{ duration: 0.2 }}
-                                className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-3"
-                            >
-                                {filteredTalents.map((candidate, idx) => (
-                                    <motion.div
-                                        key={candidate.id}
-                                        initial={{ opacity: 0, y: 10 }}
-                                        animate={{ opacity: 1, y: 0 }}
-                                        transition={{ delay: idx * 0.02 }}
+                    <div className="space-y-3 pb-4">
+                        {jobGroups.map((group) => {
+                            const isExpanded = !!expandedJobIds[group.id];
+                            return (
+                                <div
+                                    key={group.id}
+                                    className="bg-card/30 backdrop-blur-xl rounded-xl border border-border/40 overflow-hidden transition-all hover:border-primary/30"
+                                >
+                                    {/* Clickable Job Row Header */}
+                                    <button
+                                        type="button"
+                                        onClick={() => toggleJobExpand(group.id)}
+                                        className="w-full flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3.5 text-left hover:bg-muted/30 transition-colors cursor-pointer"
                                     >
-                                        <Card className="border-border/40 bg-card/30 backdrop-blur-xl rounded-xl overflow-hidden shadow-sm hover:border-primary/30 hover:shadow-md transition-all group cursor-default h-full flex flex-col">
-                                            <CardHeader className="p-3 pb-2 flex flex-row items-center justify-between space-y-0 gap-2 border-b border-border/10">
-                                                <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                                                    <Avatar className="h-9 w-9 border border-primary/20 shadow-xs shrink-0">
-                                                        <AvatarFallback className="bg-primary/10 text-primary text-xs font-bold">
-                                                            {getInitials(candidate.name)}
-                                                        </AvatarFallback>
-                                                    </Avatar>
-                                                    <div className="min-w-0 flex-1">
-                                                        <h3
-                                                            className="text-xs font-bold text-foreground group-hover:text-primary transition-colors truncate cursor-pointer"
-                                                            title={candidate.name}
-                                                            onClick={() => {
-                                                                setSelectedCandidateId(candidate.id);
-                                                                setIsDetailsModalOpen(true);
-                                                            }}
-                                                        >
-                                                            {candidate.name}
-                                                        </h3>
-                                                        <div className="flex items-center gap-1.5 mt-0.5 text-[10px] text-muted-foreground truncate">
-                                                            <span className="truncate max-w-[90px] sm:max-w-[110px]" title={candidate.role}>{candidate.role}</span>
-                                                            {candidate.departmentName && (
-                                                                <>
-                                                                    <span className="w-1 h-1 rounded-full bg-border shrink-0" />
-                                                                    <span className="text-primary/90 font-medium truncate max-w-[80px]" title={candidate.departmentName}>
-                                                                        {candidate.departmentName}
-                                                                    </span>
-                                                                </>
-                                                            )}
-                                                        </div>
-                                                    </div>
-                                                </div>
-                                                <div className="flex flex-col items-end gap-1 shrink-0">
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => handleOpenScoreModal(candidate)}
-                                                        className={`group/score flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold border transition-all cursor-pointer shadow-xs ${candidate.rawScore === null
-                                                            ? 'bg-amber-500/10 hover:bg-amber-500/20 text-amber-500 border-amber-500/30 hover:border-amber-500/50'
-                                                            : 'bg-primary/10 hover:bg-primary/20 text-primary border-primary/20 hover:border-primary/40'
-                                                            }`}
-                                                        title="Click to update AI Score"
-                                                    >
-                                                        <Sparkles size={9} className={`group-hover/score:scale-110 transition-transform ${candidate.rawScore === null ? 'text-amber-500' : 'text-primary'}`} />
-                                                        <span>{candidate.score}</span>
-                                                        {candidate.rawScore !== null ? (
-                                                            <span className="text-[9px] opacity-60">({candidate.rawScore}%)</span>
-                                                        ) : (
-                                                            <span className="text-[9px] opacity-75 underline decoration-amber-500/50">Rate</span>
-                                                        )}
-                                                        <Edit3 size={9} className="opacity-0 group-hover/score:opacity-100 transition-opacity ml-0.5" />
-                                                    </button>
-                                                    <Badge variant="outline" className={`${getStageBadgeStyle(candidate.status)} text-[9px] px-1.5 py-0 font-bold uppercase tracking-wider h-4 leading-none`}>
-                                                        {candidate.status}
+                                        <div className="flex items-center gap-3 min-w-0">
+                                            <div className={`p-1.5 rounded-lg border transition-colors shrink-0 ${isExpanded ? 'bg-primary/15 border-primary/30 text-primary' : 'bg-muted/40 border-border/40 text-muted-foreground'}`}>
+                                                <ChevronRight className={`w-4 h-4 transition-transform duration-200 ${isExpanded ? 'rotate-90' : ''}`} />
+                                            </div>
+                                            <div className="p-2 rounded-lg bg-primary/10 border border-primary/20 text-primary shrink-0 hidden sm:flex">
+                                                <Briefcase className="w-4 h-4" />
+                                            </div>
+                                            <div className="min-w-0">
+                                                <div className="flex items-center gap-2 flex-wrap">
+                                                    <h3 className="text-sm font-bold text-foreground truncate">
+                                                        {group.title}
+                                                    </h3>
+                                                    <Badge variant="outline" className={`text-[9px] font-bold uppercase tracking-wider px-2 py-0 h-5 ${getJobStatusBadgeStyle(group.status)}`}>
+                                                        {group.status}
                                                     </Badge>
                                                 </div>
-                                            </CardHeader>
-                                            <CardContent className="p-3 pt-2 flex-1 flex flex-col gap-2">
-                                                <div className="flex items-center justify-between text-[10px] text-muted-foreground/70">
-                                                    <div className="flex items-center gap-1 truncate max-w-[130px]" title={candidate.location}>
-                                                        <MapPin size={11} className="shrink-0" />
-                                                        <span className="truncate">{candidate.location}</span>
-                                                    </div>
-                                                    <div className="flex items-center gap-1 shrink-0">
-                                                        <Clock size={11} />
-                                                        <span>{candidate.applied}</span>
-                                                    </div>
-                                                </div>
-
-                                                <div className="flex flex-wrap gap-1 items-center min-h-[20px]">
-                                                    {candidate.tags && candidate.tags.length > 0 ? (
+                                                <div className="flex items-center gap-2.5 text-[11px] text-muted-foreground mt-0.5 flex-wrap">
+                                                    <span className="inline-flex items-center gap-1.5 font-medium">
+                                                        {group.departmentColor && (
+                                                            <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: group.departmentColor }} />
+                                                        )}
+                                                        {group.departmentName}
+                                                    </span>
+                                                    {group.location && (
                                                         <>
-                                                            {candidate.tags.slice(0, 3).map((tag, i) => (
-                                                                <Badge key={i} variant="outline" className="h-5 rounded px-1.5 py-0 text-[10px] font-medium border-border/40 bg-muted/20 text-muted-foreground truncate max-w-[100px]">
-                                                                    {tag}
-                                                                </Badge>
-                                                            ))}
-                                                            {candidate.tags.length > 3 && (
-                                                                <span className="text-[9px] font-mono font-semibold text-muted-foreground bg-muted/30 px-1 py-0.5 rounded border border-border/30">
-                                                                    +{candidate.tags.length - 3}
-                                                                </span>
-                                                            )}
+                                                            <span className="w-1 h-1 rounded-full bg-border" />
+                                                            <span className="inline-flex items-center gap-1">
+                                                                <MapPin className="w-3 h-3" />
+                                                                {group.location}
+                                                            </span>
                                                         </>
-                                                    ) : (
-                                                        <span className="text-[10px] text-muted-foreground/40 italic">No skills tagged</span>
+                                                    )}
+                                                    {group.type && (
+                                                        <>
+                                                            <span className="w-1 h-1 rounded-full bg-border" />
+                                                            <span>{group.type}</span>
+                                                        </>
                                                     )}
                                                 </div>
+                                            </div>
+                                        </div>
 
-                                                <div className="mt-auto pt-2 border-t border-border/20 flex items-center gap-1.5">
-                                                    <Button
-                                                        variant="outline"
-                                                        size="sm"
-                                                        className="flex-1 h-7 rounded-md text-[10px] font-semibold border-border/40 hover:bg-primary/10 hover:text-primary transition-all px-2"
-                                                        onClick={() => {
-                                                            setSelectedCandidateId(candidate.id);
-                                                            setIsDetailsModalOpen(true);
-                                                        }}
-                                                    >
-                                                        <span>View Profile</span>
-                                                        <ExternalLink size={10} className="ml-1 opacity-50" />
-                                                    </Button>
-                                                    <Button
-                                                        variant="ghost"
-                                                        size="icon"
-                                                        className="w-7 h-7 rounded-md opacity-60 hover:opacity-100 hover:text-primary"
-                                                        title={candidate.email}
-                                                        onClick={() => {
-                                                            setSelectedCandidateId(candidate.id);
-                                                            setIsDetailsModalOpen(true);
-                                                        }}
-                                                    >
-                                                        <Mail size={13} />
-                                                    </Button>
-                                                    {candidate.resumeUrl && (
-                                                        <Button
-                                                            variant="ghost"
-                                                            size="icon"
-                                                            className="w-7 h-7 rounded-md opacity-60 hover:opacity-100 hover:text-emerald-500"
-                                                            title="View Resume"
-                                                            onClick={() => window.open(candidate.resumeUrl, '_blank')}
-                                                        >
-                                                            <FileText size={13} />
-                                                        </Button>
-                                                    )}
-                                                    <DropdownMenu>
-                                                        <DropdownMenuTrigger asChild>
-                                                            <Button variant="ghost" size="icon" className="w-7 h-7 rounded-md opacity-60 hover:opacity-100">
-                                                                <MoreHorizontal size={13} />
-                                                            </Button>
-                                                        </DropdownMenuTrigger>
-                                                        <DropdownMenuContent align="end" className="rounded-md border-border/40 bg-card/90 backdrop-blur-xl">
-                                                            <DropdownMenuItem
-                                                                className="font-bold text-xs cursor-pointer"
-                                                                onClick={() => {
-                                                                    setSelectedCandidateId(candidate.id);
-                                                                    setIsDetailsModalOpen(true);
-                                                                }}
-                                                            >
-                                                                <ExternalLink size={13} className="mr-2" /> View Profile
-                                                            </DropdownMenuItem>
-                                                            {candidate.resumeUrl && (
-                                                                <DropdownMenuItem
-                                                                    className="font-bold text-xs cursor-pointer"
-                                                                    onClick={() => window.open(candidate.resumeUrl, '_blank')}
-                                                                >
-                                                                    <FileText size={13} className="mr-2" /> View Resume
-                                                                </DropdownMenuItem>
-                                                            )}
-                                                            <DropdownMenuItem
-                                                                className="font-bold text-xs cursor-pointer text-primary focus:text-primary"
-                                                                onClick={() => handleOpenScoreModal(candidate)}
-                                                            >
-                                                                <Sparkles size={13} className="mr-2" /> Update AI Score
-                                                            </DropdownMenuItem>
-                                                            <DropdownMenuItem
-                                                                className="font-bold text-xs cursor-pointer"
-                                                                onClick={() => handleOpenAddContact(candidate)}
-                                                            >
-                                                                <Users size={13} className="mr-2 text-primary" /> Add to Contact
-                                                            </DropdownMenuItem>
-                                                            <DropdownMenuItem
-                                                                className="font-bold text-xs text-destructive focus:text-destructive focus:bg-destructive/10 flex items-center cursor-pointer"
-                                                                onClick={() => setCandidateToDelete(candidate)}
-                                                            >
-                                                                <Trash2 size={13} className="mr-2" /> Delete Candidate
-                                                            </DropdownMenuItem>
-                                                        </DropdownMenuContent>
-                                                    </DropdownMenu>
-                                                </div>
-                                            </CardContent>
-                                        </Card>
-                                    </motion.div>
-                                ))}
-                            </motion.div>
-                        )}
-                    </AnimatePresence>
+                                        <div className="flex items-center gap-2 shrink-0 pl-9 sm:pl-0 flex-wrap">
+                                            {Object.entries(group.stageCounts).slice(0, 3).map(([stage, count]) => (
+                                                <Badge key={stage} variant="outline" className={`${getStageBadgeStyle(stage)} text-[9px] font-bold uppercase px-2 py-0.5`}>
+                                                    {stage}: {count}
+                                                </Badge>
+                                            ))}
+                                            <Badge className="bg-primary/15 text-primary border border-primary/30 hover:bg-primary/20 text-xs font-bold px-2.5 py-0.5 gap-1.5">
+                                                <Users className="w-3.5 h-3.5" />
+                                                {group.candidates.length} {group.candidates.length === 1 ? 'Candidate' : 'Candidates'}
+                                            </Badge>
+                                        </div>
+                                    </button>
+
+                                    {/* Expanded Candidates View */}
+                                    <AnimatePresence initial={false}>
+                                        {isExpanded && (
+                                            <motion.div
+                                                initial={{ height: 0, opacity: 0 }}
+                                                animate={{ height: 'auto', opacity: 1 }}
+                                                exit={{ height: 0, opacity: 0 }}
+                                                transition={{ duration: 0.2 }}
+                                                className="overflow-hidden"
+                                            >
+                                                {viewMode === 'list'
+                                                    ? renderCandidateTable(group.candidates, group.id)
+                                                    : renderCandidateGrid(group.candidates, group.id)}
+                                            </motion.div>
+                                        )}
+                                    </AnimatePresence>
+                                </div>
+                            );
+                        })}
+                    </div>
                 </ScrollArea>
             </div>
 
-
             {/* Empty State */}
-            {!isLoading && filteredTalents.length === 0 && (
+            {!isLoading && jobGroups.length === 0 && (
                 <div className="flex flex-col items-center justify-center py-24 bg-card/10 rounded-md border border-border/10 border-dashed">
                     <Users className="w-16 h-16 text-muted-foreground opacity-20 mb-4" />
                     <h3 className="text-lg font-bold opacity-60">No candidates found</h3>
