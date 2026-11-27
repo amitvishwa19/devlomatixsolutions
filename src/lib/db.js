@@ -38,6 +38,12 @@ const prismaClientSingleton = () => {
         max: isServerless ? 2 : 10,
         idleTimeoutMillis: 10000,
         connectionTimeoutMillis: 10000,
+        keepAlive: true,
+    });
+
+    // Prevent unhandled idle socket errors after machine sleep / pooler timeout
+    pool.on('error', (err) => {
+        console.warn('[PG_POOL_IDLE_ERROR]', err?.message || err);
     });
 
     const adapter = new PrismaPg(pool);

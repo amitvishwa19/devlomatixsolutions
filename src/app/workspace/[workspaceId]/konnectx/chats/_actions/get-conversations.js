@@ -19,6 +19,9 @@ const handler = async (data) => {
 
     try {
         const session = await ensureWorkspaceAccess(workspaceId);
+        if (!session?.user) {
+            return { error: "Session expired. Please sign in again." };
+        }
         const userId = session.user.userId || session.user.id;
 
         // 1. Resolve all user IDs belonging to this workspace (owner + members + current user)

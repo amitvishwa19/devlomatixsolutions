@@ -37,6 +37,28 @@ export const useAction = (
                 }
             } catch (err) {
                 const errorMessage = err instanceof Error ? err.message : "Something went wrong";
+                const isStaleActionError =
+                    errorMessage.includes("unexpected response was received from the server") ||
+                    errorMessage.includes("Failed to find Server Action");
+
+                if (isStaleActionError && typeof window !== "undefined") {
+                    try {
+                        const sessionRes = await fetch("/api/auth/session", { cache: "no-store" });
+                        const sessionData = sessionRes.ok ? await sessionRes.json() : null;
+                        if (!sessionData?.user) {
+                            window.location.href = "/login";
+                            return;
+                        }
+
+                        const lastReload = Number(sessionStorage.getItem("devlomatix_action_reload_at") || 0);
+                        if (Date.now() - lastReload > 15000) {
+                            sessionStorage.setItem("devlomatix_action_reload_at", String(Date.now()));
+                            window.location.reload();
+                            return;
+                        }
+                    } catch (_) {}
+                }
+
                 setError(errorMessage);
                 optionsRef.current.onError?.(errorMessage, context);
             } finally {

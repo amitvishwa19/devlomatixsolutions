@@ -40,8 +40,9 @@ export async function proxy(request) {
         pathname === '/verify' ||
         pathname === '/reset'
 
-    // Not logged in -> block protected routes
-    if (isProtectedRoute && !token) {
+    // Not logged in -> block protected page navigations (skip Server Action POSTs so they don't receive /login HTML)
+    const isServerAction = request.headers.has('next-action')
+    if (isProtectedRoute && !token && !isServerAction) {
         return NextResponse.redirect(new URL('/login', request.url))
     }
 
