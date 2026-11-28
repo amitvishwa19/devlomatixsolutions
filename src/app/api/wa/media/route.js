@@ -22,9 +22,25 @@ export async function GET(req) {
         const userId = session.user.userId || session.user.id;
 
         // 2. Get WhatsApp Credentials for this workspace/user
-        const credentials = await db.credentials.findFirst({
-            where: { userId, platform: 'WHATSAPP_CLOUD' }
+        let credentials = await db.credentials.findFirst({
+            where: { userId, platform: 'WHATSAPP_CLOUD', isDefault: true }
         });
+        if (!credentials) {
+            credentials = await db.credentials.findFirst({
+                where: { workspaceId, platform: 'WHATSAPP_CLOUD', isDefault: true }
+            });
+        }
+        if (!credentials) {
+            credentials = await db.credentials.findFirst({
+                where: {
+                    OR: [
+                        { workspaceId, platform: 'WHATSAPP_CLOUD' },
+                        { userId, platform: 'WHATSAPP_CLOUD' }
+                    ]
+                },
+                orderBy: { updatedAt: 'desc' }
+            });
+        }
 
         if (!credentials) {
             return new Response("No WhatsApp credentials found", { status: 404 });
@@ -68,16 +84,17 @@ export async function GET(req) {
             return new Response("Failed to fetch file from Meta storage", { status: 502 });
         }
 
-        // 5. Stream the response back to the client
+        // 5. Buffer and return the response to the client (avoids proxy/tunnel 502s)
         const contentType = fileRes.headers.get("content-type") || "application/octet-stream";
-        const contentSize = fileRes.headers.get("content-length");
+        const fileBuffer = await fileRes.arrayBuffer();
 
         const headers = new Headers();
         headers.set("Content-Type", contentType);
-        if (contentSize) headers.set("Content-Length", contentSize);
+        headers.set("Content-Disposition", "inline");
+        headers.set("Content-Length", String(fileBuffer.byteLength));
         headers.set("Cache-Control", "public, max-age=3600"); // Cache for 1 hour
 
-        return new Response(fileRes.body, { headers });
+        return new Response(fileBuffer, { headers });
 
     } catch (error) {
         console.error("[MediaProxy Error]", error);

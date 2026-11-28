@@ -49,8 +49,22 @@ const handler = async ({ workspaceId, limit }) => {
             }).catch(() => null),
             db.candidate.findMany({
                 where: { workspaceId },
-                select: { id: true, name: true, email: true, phone: true },
-            }).catch(() => []),
+                select: {
+                    id: true,
+                    name: true,
+                    email: true,
+                    phone: true,
+                    resumeUrl: true,
+                    applications: {
+                        orderBy: { appliedAt: 'desc' },
+                        take: 1,
+                        select: { resumeUrl: true },
+                    },
+                },
+            }).catch((err) => {
+                console.error("[getHireflowConversationsAction] Candidate query error:", err);
+                return [];
+            }),
         ]);
 
         if (convResult?.error) {
@@ -162,10 +176,51 @@ const handler = async ({ workspaceId, limit }) => {
                 (phoneKey && candidateByPhone.get(phoneKey)) ||
                 null;
 
+            let resumeUrl =
+                linkedCandidate?.resumeUrl ||
+                linkedCandidate?.applications?.[0]?.resumeUrl ||
+                null;
+
+            if (resumeUrl && resumeUrl.includes('cpjjmcqftkgnmrghgsfq.supabase.co') && process.env.NEXT_PUBLIC_SUPABASE_URL) {
+                resumeUrl = resumeUrl.replace('https://cpjjmcqftkgnmrghgsfq.supabase.co', process.env.NEXT_PUBLIC_SUPABASE_URL);
+            }
+
+            if (!resumeUrl) {
+                const msgs = conv.messages || [];
+                for (let i = msgs.length - 1; i >= 0; i--) {
+                    const meta = msgs[i]?.metadata || {};
+                    const mediaId =
+                        meta.mediaId ||
+                        meta.document?.id ||
+                        meta.raw?.document?.id ||
+                        null;
+                    const docUrl =
+                        meta.mediaUrl ||
+                        meta.url ||
+                        meta.document?.url ||
+                        meta.raw?.document?.url ||
+                        null;
+                    const msgType = String(meta.type || meta.mediaType || '').toLowerCase();
+                    const isDoc =
+                        msgType === 'document' ||
+                        (docUrl && String(docUrl).toLowerCase().includes('.pdf'));
+
+                    if (isDoc && mediaId) {
+                        resumeUrl = `/api/wa/media?mediaId=${encodeURIComponent(mediaId)}&workspaceId=${encodeURIComponent(workspaceId)}`;
+                        break;
+                    }
+                    if (isDoc && docUrl && !String(docUrl).includes('lookaside.fbsbx.com')) {
+                        resumeUrl = docUrl;
+                        break;
+                    }
+                }
+            }
+
             filtered.push({
                 ...conv,
                 name: conv.name || contact?.name || contact?.whatsappName || null,
                 phone: phoneKey || conv.jid?.split("@")[0] || "",
+                resumeUrl,
                 contact: contact
                     ? {
                           id: contact.id,

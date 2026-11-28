@@ -16,6 +16,8 @@ import {
     Loader2,
     ArrowLeft,
     Briefcase,
+    FileText,
+    ExternalLink,
 } from 'lucide-react';
 import { formatDistanceToNow } from 'date-fns';
 import { toast } from 'sonner';
@@ -26,6 +28,12 @@ import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
+import {
+    Dialog,
+    DialogContent,
+    DialogHeader,
+    DialogTitle,
+} from '@/components/ui/dialog';
 import { getHireflowConversationsAction } from '../_actions/message-actions';
 import { getThreadMessages } from '../../konnectx/chats/_actions/get-thread-messages';
 import { sendMessage } from '../../konnectx/chats/_actions/send-message';
@@ -72,6 +80,7 @@ export default function HireflowMessagesPage() {
     const [activeFilter, setActiveFilter] = useState('all'); // all | job_application | hireflow | unread
     const [templates, setTemplates] = useState([]);
     const [isCandidateModalOpen, setIsCandidateModalOpen] = useState(false);
+    const [isResumeModalOpen, setIsResumeModalOpen] = useState(false);
 
     const messagesEndRef = useRef(null);
 
@@ -481,6 +490,22 @@ export default function HireflowMessagesPage() {
                                             <h2 className="text-sm font-bold truncate">
                                                 {selectedChat.name || selectedChat.phone}
                                             </h2>
+                                            <Button
+                                                type="button"
+                                                size="sm"
+                                                variant={selectedChat.resumeUrl ? 'secondary' : 'ghost'}
+                                                disabled={!selectedChat.resumeUrl}
+                                                onClick={() => setIsResumeModalOpen(true)}
+                                                className="h-6 px-2 text-[11px] gap-1"
+                                                title={
+                                                    selectedChat.resumeUrl
+                                                        ? 'View candidate resume'
+                                                        : 'No resume attached'
+                                                }
+                                            >
+                                                <FileText className="w-3 h-3" />
+                                                {selectedChat.resumeUrl ? 'View Resume' : 'No Resume'}
+                                            </Button>
                                             {(selectedChat.matchedLabels || []).map((lbl) => (
                                                 <Badge
                                                     key={lbl}
@@ -585,6 +610,46 @@ export default function HireflowMessagesPage() {
                 }
                 onSuccess={() => loadAll(true)}
             />
+
+            {/* Resume Viewer Modal */}
+            <Dialog open={isResumeModalOpen} onOpenChange={setIsResumeModalOpen}>
+                <DialogContent className="max-w-4xl h-[85vh] flex flex-col p-0 overflow-hidden">
+                    <DialogHeader className="px-5 py-3.5 border-b border-border/50 flex flex-row items-center justify-between space-y-0 shrink-0">
+                        <DialogTitle className="text-sm font-bold flex items-center gap-2">
+                            <FileText className="w-4 h-4 text-primary" />
+                            <span>
+                                {selectedChat?.name || selectedChat?.phone || 'Candidate'} — Resume
+                            </span>
+                        </DialogTitle>
+                        {selectedChat?.resumeUrl ? (
+                            <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                className="h-8 gap-1.5 mr-6"
+                                onClick={() => window.open(selectedChat.resumeUrl, '_blank')}
+                            >
+                                <ExternalLink className="w-3.5 h-3.5" />
+                                Open in New Tab
+                            </Button>
+                        ) : null}
+                    </DialogHeader>
+                    <div className="flex-1 min-h-0 bg-muted/20">
+                        {selectedChat?.resumeUrl ? (
+                            <iframe
+                                src={`${selectedChat.resumeUrl}#toolbar=0`}
+                                className="w-full h-full border-0"
+                                title="Candidate Resume"
+                            />
+                        ) : (
+                            <div className="h-full flex flex-col items-center justify-center text-muted-foreground gap-2 p-6">
+                                <FileText className="w-8 h-8 opacity-40" />
+                                <p className="text-sm">No resume attached for this contact.</p>
+                            </div>
+                        )}
+                    </div>
+                </DialogContent>
+            </Dialog>
         </div>
     );
 }
