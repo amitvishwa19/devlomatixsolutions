@@ -171,6 +171,8 @@ export const authOptions = {
                 session.user.role = token.role;
                 session.user.roles = token.roles;
                 session.user.workspaces = token.workspaces;
+                session.user.isImpersonating = Boolean(token.impersonatedBy);
+                session.user.impersonatedBy = token.impersonatedBy || null;
             }
             return session;
         },
@@ -181,6 +183,64 @@ export const authOptions = {
                 token.userId = user.id;
                 token.role = user.role;
                 token.platform = "web";
+            }
+
+            // 1b. Handle Admin Impersonation / Restore
+            if (trigger === "update" && session?.stopImpersonation && token.impersonatedBy) {
+                token.email = token.impersonatedBy.email;
+                token.userId = token.impersonatedBy.userId;
+                delete token.impersonatedBy;
+                token.lastEnriched = 0;
+            } else if (trigger === "update" && session?.impersonateUserId) {
+                try {
+                    const actorId = token.impersonatedBy?.userId || token.userId;
+                    const actor = actorId
+                        ? await db.user.findUnique({
+                              where: { id: actorId },
+                              select: {
+                                  id: true,
+                                  email: true,
+                                  displayName: true,
+                                  role: true,
+                                  roles: { select: { title: true } },
+                              },
+                          })
+                        : null;
+
+                    const isActorSuperAdmin = Boolean(
+                        actor &&
+                            (actor.role === "SUPER_ADMIN" ||
+                                (actor.roles || []).some((r) => {
+                                    const slug = String(r.title || "")
+                                        .toLowerCase()
+                                        .replace(/[^a-z0-9]/g, "")
+                                        .trim();
+                                    return slug === "superadmin";
+                                }))
+                    );
+
+                    if (isActorSuperAdmin) {
+                        const targetUser = await db.user.findUnique({
+                            where: { id: session.impersonateUserId },
+                            select: { id: true, email: true, displayName: true, role: true },
+                        });
+                        if (targetUser?.email) {
+                            if (!token.impersonatedBy) {
+                                token.impersonatedBy = {
+                                    userId: actor.id,
+                                    email: actor.email,
+                                    displayName: actor.displayName,
+                                    role: actor.role,
+                                };
+                            }
+                            token.email = targetUser.email;
+                            token.userId = targetUser.id;
+                            token.lastEnriched = 0;
+                        }
+                    }
+                } catch (impErr) {
+                    console.error("[NextAuth Impersonation] Error:", impErr);
+                }
             }
 
             // 2. Continuous Enrichment & Single-Device Session Validation
@@ -226,9 +286,9 @@ export const authOptions = {
 
                     if (usr) {
                         // Single-device mutual exclusivity:
-                        // If user logged into Mobile, this Web session is automatically terminated
+                        // If user logged into Mobile, this Web session is automatically terminated (skip during impersonation)
                         const sessionData = usr.activeSession;
-                        if (sessionData && typeof sessionData === "object" && sessionData.platform === "mobile") {
+                        if (!token.impersonatedBy && sessionData && typeof sessionData === "object" && sessionData.platform === "mobile") {
                             console.log(`[NextAuth Security] Web session revoked for ${token.email} - User is now active on Mobile (${sessionData.device || 'Mobile App'})`);
                             token.invalidUser = true;
                             return token;

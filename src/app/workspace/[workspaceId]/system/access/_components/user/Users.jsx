@@ -1,8 +1,11 @@
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { Edit, Eye, Filter, MoreHorizontal, MoreVertical, Pencil, Plus, Search, Trash2, UserMinus, Bell } from 'lucide-react'
+import { Edit, Eye, Filter, MoreHorizontal, MoreVertical, Pencil, Plus, Search, Trash2, UserMinus, Bell, RefreshCw } from 'lucide-react'
 import React, { useMemo, useState } from 'react'
+import { useParams } from 'next/navigation'
+import { useSession } from 'next-auth/react'
 import { useAccess } from '@/providers/WorkspaceProvider'
+import { refreshUserAccessAction } from '../../_actions/refresh-user-access'
 import { Button } from '@/components/ui/button'
 
 import { UserFormDialog } from './UserFormDialog'
@@ -16,7 +19,10 @@ import { toast } from 'sonner'
 import { titleCaseLabel } from '@/utils/functions'
 
 export default function Users() {
+    const { workspaceId } = useParams()
+    const { data: session, update: updateSession } = useSession()
     const { roles, users, setUsers } = useAccess()
+    const [refreshingUserId, setRefreshingUserId] = useState(null)
     const [userSearchQuery, setUserSearchQuery] = useState('');
     const [statusFilter, setStatusFilter] = useState('all');
     const [roleFilter, setRoleFilter] = useState('all');
@@ -74,6 +80,33 @@ export default function Users() {
         setUsers(users.filter((u) => u.id !== deletingUser.id));
         toast.success(`${deletingUser.name} has been removed.`);
         setDeletingUser(null);
+    };
+
+    const handleRefreshUserAccess = async (userRow) => {
+        if (!userRow?.id) return;
+        setRefreshingUserId(userRow.id);
+        const toastId = toast.loading(`Re-fetching roles & permissions for ${userRow.displayName || userRow.email}...`);
+        try {
+            const res = await refreshUserAccessAction(workspaceId, userRow.id);
+            if (!res?.success || !res?.data) {
+                throw new Error(res?.error || 'Failed to re-fetch user access');
+            }
+            setUsers((prev) => (prev || []).map((u) => (u.id === userRow.id ? { ...u, ...res.data } : u)));
+
+            const currentUserId = session?.user?.userId || session?.user?.id;
+            if (currentUserId && currentUserId === userRow.id && typeof updateSession === 'function') {
+                await updateSession();
+            }
+
+            toast.success(
+                `Refreshed ${res.data.displayName || res.data.email}: ${res.data.roles?.length || 0} role(s), ${res.permissionCount || 0} permission(s).`,
+                { id: toastId }
+            );
+        } catch (err) {
+            toast.error(err.message || 'Failed to refresh user access', { id: toastId });
+        } finally {
+            setRefreshingUserId(null);
+        }
     };
 
     const handleUserFormSubmit = (data) => {
@@ -180,6 +213,13 @@ export default function Users() {
                             }>
                                 <Edit className="mr-2 h-4 w-4" />
                                 Edit User
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                                disabled={refreshingUserId === row.original.id}
+                                onClick={() => handleRefreshUserAccess(row.original)}
+                            >
+                                <RefreshCw className={`mr-2 h-4 w-4 ${refreshingUserId === row.original.id ? 'animate-spin' : ''}`} />
+                                Re-fetch Role & Permissions
                             </DropdownMenuItem>
                             <DropdownMenuItem
                                 onClick={() =>

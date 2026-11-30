@@ -329,6 +329,10 @@ export async function POST(req) {
                         if (workspaceId) {
                             const { waBotEngine } = await import("@/app/workspace/[workspaceId]/konnectx/_lib/bot-engine");
                             waBotEngine.processIncomingMessage(userId, workspaceId, from, textBody).catch(e => console.error('[Webhook] Bot Error:', e));
+
+                            // FlowGenix WhatsApp Agent Bridge (only runs if enabled in FlowGenix)
+                            const { handleFlowgenixWhatsappMessage } = await import("@/app/workspace/[workspaceId]/flowgenix/_lib/whatsapp-bridge");
+                            handleFlowgenixWhatsappMessage({ workspaceId, userId, from, text: textBody, phoneNumberId, credential: targetCred }).catch(e => console.error('[Webhook] FlowGenix WA Error:', e));
                         }
                     } catch (botErr) {
                         console.error('[Webhook] Bot Engine Trigger Error:', botErr);

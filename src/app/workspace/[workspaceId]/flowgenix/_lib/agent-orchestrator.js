@@ -3,6 +3,7 @@ import { runAgent, buildModelFrom } from "./agent-runtime";
 import { SystemMessage, HumanMessage } from "@langchain/core/messages";
 import { recordTelemetry } from "./telemetry-store";
 import { estimateTokens } from "./compression-engine";
+import { buildHermesContextPrompt, buildHermesTools } from "./hermes-tools";
 
 // Ensure Node.js prefers IPv4 / tolerates dev TLS (mirrors combo-router)
 try {
@@ -351,6 +352,13 @@ export async function runAgentOrchestrator({ workspaceId, model, messages, strea
     if (!hasOwnPrompt) masterCfg.systemPrompt = DEFAULT_ORCHESTRATOR_PROMPT;
     const masterModel = masterCfg.models.find(m => m.apiKey) || null;
 
+    const [{ contextPrompt: hermesContextPrompt }, hermesTools] = await Promise.all([
+        buildHermesContextPrompt({ workspaceId, agentId: master.id, userId: master.userId }),
+        buildHermesTools({ workspaceId, agentId: master.id, userId: master.userId }),
+    ]);
+    masterCfg.hermesContextPrompt = hermesContextPrompt;
+    masterCfg.extraTools = hermesTools;
+
     if (!masterModel && subagents.length === 0) {
         return {
             success: false,
@@ -371,6 +379,8 @@ export async function runAgentOrchestrator({ workspaceId, model, messages, strea
 
     const executeOne = async (sub) => {
         const cfg = buildAgentConfig(sub, workspaceModels);
+        cfg.hermesContextPrompt = hermesContextPrompt;
+        cfg.extraTools = hermesTools;
         try {
             const text = await runSubagent(cfg, history, userMessage);
             subOutputs.push({ label: sub.name, text });

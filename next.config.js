@@ -54,6 +54,7 @@ const nextConfig = {
     ignoreDuringBuilds: true,
   },
   turbopack: {},
+  serverExternalPackages: ['@whiskeysockets/baileys', 'pino', 'qrcode', 'ws'],
   experimental: {
     turbopackFileSystemCacheForDev: false,
     optimizePackageImports: [

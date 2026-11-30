@@ -13,7 +13,7 @@ import { PermissionTabs } from './_components/permission/PermissionTabs'
 import { authorize } from '@/lib/authorize'
 import ProtectedRoute from '@/components/global/ProtectedRoute'
 import { useAccess } from '@/providers/WorkspaceProvider'
-import { Loader2, MonitorSmartphone, X, DatabaseZap } from 'lucide-react'
+import { Loader2, MonitorSmartphone, X, DatabaseZap, RefreshCw } from 'lucide-react'
 import AccessSkeleton from './_components/AccessSkeleton'
 import { seedAccessData } from './_actions/seed-access-data'
 import { toast } from 'sonner'
@@ -21,8 +21,26 @@ import { toast } from 'sonner'
 export default function Dashboard() {
 
     const { loading, previewRole, setPreviewRole, fetchAccessData } = useAccess();
-    const { data: session } = useSession();
+    const { data: session, update: updateSession } = useSession();
     const [isSeeding, setIsSeeding] = useState(false);
+    const [isRefreshingAccess, setIsRefreshingAccess] = useState(false);
+
+    const handleRefreshAccess = async () => {
+        setIsRefreshingAccess(true);
+        toast.loading('Refreshing user details, roles & permissions...', { id: 'refresh-access' });
+        try {
+            await Promise.all([
+                fetchAccessData?.(),
+                typeof updateSession === 'function' ? updateSession() : Promise.resolve(),
+            ]);
+            toast.success('Roles & permissions refreshed without re-login!', { id: 'refresh-access' });
+        } catch (err) {
+            console.error(err);
+            toast.error('Failed to refresh access', { id: 'refresh-access' });
+        } finally {
+            setIsRefreshingAccess(false);
+        }
+    };
 
     const handleSeedData = async () => {
         setIsSeeding(true);
@@ -118,6 +136,16 @@ export default function Dashboard() {
                     <p className="text-xs text-muted-foreground">Manage users, roles, and permissions.</p>
                 </div>
                 <div className="flex items-center gap-3">
+                    <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={handleRefreshAccess}
+                        disabled={isRefreshingAccess}
+                        className="gap-2 text-xs cursor-pointer"
+                    >
+                        <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingAccess ? 'animate-spin' : ''}`} />
+                        <span>Refresh Access</span>
+                    </Button>
                     <Button
                         variant="outline"
                         size="sm"

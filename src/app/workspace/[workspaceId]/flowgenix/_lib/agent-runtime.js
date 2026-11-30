@@ -234,6 +234,7 @@ export async function runAgent(
   const tools = [
     ...(cfg.enableCalculator ? [calculatorTool] : []),
     ...(cfg.enableWebSearch ? [webSearchTool] : []),
+    ...(Array.isArray(cfg.extraTools) ? cfg.extraTools : []),
   ];
 
   const executorModel = getDefaultModel(cfg);
@@ -265,7 +266,9 @@ export async function runAgent(
   }
 
   const sys = new SystemMessage(
-    cfg.systemPrompt + (context ? `\n\n--- DOCUMENT CONTEXT ---\n${context}\n\nIMPORTANT: When using info from the DOCUMENT CONTEXT, you MUST cite the source filename like (Source: filename.pdf).` : ""),
+    cfg.systemPrompt +
+      (cfg.hermesContextPrompt ? `\n\n${cfg.hermesContextPrompt}` : "") +
+      (context ? `\n\n--- DOCUMENT CONTEXT ---\n${context}\n\nIMPORTANT: When using info from the DOCUMENT CONTEXT, you MUST cite the source filename like (Source: filename.pdf).` : ""),
   );
   const msgs = [
     sys,

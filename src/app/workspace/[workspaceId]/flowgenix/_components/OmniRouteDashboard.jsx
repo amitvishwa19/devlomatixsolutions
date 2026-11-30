@@ -17,7 +17,8 @@ import {
     BarChart3,
     BrainCircuit,
     Code2,
-    Wallet
+    Wallet,
+    Sparkles
 } from 'lucide-react';
 
 import { OverviewTab } from './tabs/OverviewTab';
@@ -31,6 +32,7 @@ import { ChatTab } from './tabs/ChatTab';
 import { AnalyticsTab } from './tabs/AnalyticsTab';
 import { IntegrationsTab } from './tabs/IntegrationsTab';
 import { FinOpsTab } from './tabs/FinOpsTab';
+import { HermesTab } from './tabs/HermesTab';
 
 export function OmniRouteDashboard({ workspaceId, userId }) {
     const [activeTab, setActiveTab] = useState('overview');
@@ -73,6 +75,9 @@ export function OmniRouteDashboard({ workspaceId, userId }) {
                         </TabsTrigger>
                         <TabsTrigger value="agents" className="gap-1.5 font-semibold text-xs px-1 py-1 rounded-md text-muted-foreground data-[state=active]:text-foreground data-[state=active]:bg-background shadow-xs">
                             <Bot className="h-3.5 w-3.5" /> Agents
+                        </TabsTrigger>
+                        <TabsTrigger value="autonomous" className="gap-1.5 font-semibold text-xs px-1 py-1 rounded-md text-muted-foreground data-[state=active]:text-foreground data-[state=active]:bg-background shadow-xs">
+                            <Sparkles className="h-3.5 w-3.5" /> Memory & Skills
                         </TabsTrigger>
                         <TabsTrigger value="analytics" className="gap-1.5 font-semibold text-xs px-1 py-1 rounded-md text-muted-foreground data-[state=active]:text-foreground data-[state=active]:bg-background shadow-xs">
                             <BarChart3 className="h-3.5 w-3.5" /> Analytics
@@ -136,6 +141,14 @@ export function OmniRouteDashboard({ workspaceId, userId }) {
                         <ScrollArea className="h-full">
                             <div className="p-2">
                                 <AgentsTab workspaceId={workspaceId} />
+                            </div>
+                        </ScrollArea>
+                    </TabsContent>
+
+                    <TabsContent value="autonomous" className="mt-0 h-full">
+                        <ScrollArea className="h-full">
+                            <div className="p-2">
+                                <HermesTab workspaceId={workspaceId} />
                             </div>
                         </ScrollArea>
                     </TabsContent>
