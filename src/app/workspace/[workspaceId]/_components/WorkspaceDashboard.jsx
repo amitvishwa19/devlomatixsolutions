@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useMemo } from "react";
 import {
     LayoutDashboard,
     Share2,
@@ -30,13 +30,48 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Badge } from "@/components/ui/badge";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useSettings } from "@/providers/WorkspaceProvider";
+import { useSession } from "next-auth/react";
+import { useSettings, useAccess } from "@/providers/WorkspaceProvider";
+import { getSidebarNavItems } from "@/app/workspace/_lib/sidebar-nav-item";
+import { canAccessNavGroup, isSuperAdmin as checkIsSuperAdmin, normalizeIdentifier } from "@/lib/rbac-utils";
 import { motion } from "framer-motion";
 
 export default function WorkspaceDashboard({ workspaceId }) {
     const router = useRouter();
+    const { data: session } = useSession();
     const { settings } = useSettings();
+    const { activePermissions, previewRole, isSuperAdmin } = useAccess() || {};
     const workspaceName = settings?.general?.name || settings?.branding?.appName || 'Devlomatix Workspace';
+
+    const userForAuth = useMemo(() => {
+        if (previewRole) {
+            return {
+                role: previewRole.title,
+                roles: [previewRole],
+                permissions: activePermissions || [],
+            };
+        }
+        return session?.user;
+    }, [previewRole, activePermissions, session?.user]);
+
+    const isFullAdmin = Boolean(isSuperAdmin || checkIsSuperAdmin(userForAuth));
+
+    const allowedModules = useMemo(() => {
+        const set = new Set();
+        const navGroups = getSidebarNavItems(workspaceId);
+        for (const group of navGroups) {
+            if (isFullAdmin || canAccessNavGroup(group, userForAuth)) {
+                const norm = normalizeIdentifier(group.parent?.title || '');
+                if (norm.includes('crm')) set.add('crm');
+                else if (norm.includes('flowgenix')) set.add('flowgenix');
+                else if (norm.includes('konnect')) set.add('konnectx');
+                else if (norm.includes('document')) set.add('document');
+                else if (norm.includes('workspace')) set.add('workspace');
+                else if (norm.includes('system')) set.add('system');
+            }
+        }
+        return set;
+    }, [workspaceId, isFullAdmin, userForAuth]);
 
     // Real-time simulated telemetry / stats
     const [stats, setStats] = useState({
@@ -48,15 +83,18 @@ export default function WorkspaceDashboard({ workspaceId }) {
         uptime: "99.98%"
     });
 
-    const quickActions = [
-        { label: "New AI Chat", icon: Bot, href: `/workspace/${workspaceId}/flowgenix`, color: "text-purple-500 bg-purple-500/10 border-purple-500/20" },
-        { label: "WhatsApp Campaign", icon: MessageCircle, href: `/workspace/${workspaceId}/konnectx`, color: "text-emerald-500 bg-emerald-500/10 border-emerald-500/20" },
-        { label: "Publish Social Post", icon: Share2, href: `/workspace/${workspaceId}/article`, color: "text-blue-500 bg-blue-500/10 border-blue-500/20" },
-        { label: "Add CRM Lead", icon: Users, href: `/workspace/${workspaceId}/contact`, color: "text-amber-500 bg-amber-500/10 border-amber-500/20" },
+    const allQuickActions = [
+        { module: "flowgenix", label: "New AI Chat", icon: Bot, href: `/workspace/${workspaceId}/flowgenix`, color: "text-purple-500 bg-purple-500/10 border-purple-500/20" },
+        { module: "konnectx", label: "WhatsApp Campaign", icon: MessageCircle, href: `/workspace/${workspaceId}/konnectx`, color: "text-emerald-500 bg-emerald-500/10 border-emerald-500/20" },
+        { module: "workspace", label: "Publish Social Post", icon: Share2, href: `/workspace/${workspaceId}/article`, color: "text-blue-500 bg-blue-500/10 border-blue-500/20" },
+        { module: "crm", label: "CRM Dashboard", icon: LayoutDashboard, href: `/workspace/${workspaceId}/crm`, color: "text-amber-500 bg-amber-500/10 border-amber-500/20" },
+        { module: "crm", label: "Pipelines & Deals", icon: Zap, href: `/workspace/${workspaceId}/crm/pipeline`, color: "text-emerald-500 bg-emerald-500/10 border-emerald-500/20" },
+        { module: "crm", label: "360° Contacts", icon: Users, href: `/workspace/${workspaceId}/crm/contacts`, color: "text-blue-500 bg-blue-500/10 border-blue-500/20" },
     ];
 
-    const modules = [
+    const allModules = [
         {
+            module: "flowgenix",
             title: "FlowGenix AI Studio",
             description: "Omni-route LLM inference, multimodal vision, prompt engineering & telemetry.",
             icon: Bot,
@@ -69,6 +107,7 @@ export default function WorkspaceDashboard({ workspaceId }) {
             color: "text-purple-500"
         },
         {
+            module: "konnectx",
             title: "WhatsApp Cloud Manager",
             description: "Direct customer engagement, interactive bot templates and automated campaigns.",
             icon: MessageCircle,
@@ -81,6 +120,7 @@ export default function WorkspaceDashboard({ workspaceId }) {
             color: "text-emerald-500"
         },
         {
+            module: "document",
             title: "Digital Assets Vault",
             description: "Secure multi-tenant cloud storage for media, brand PDFs, and assets.",
             icon: FolderKanban,
@@ -93,6 +133,7 @@ export default function WorkspaceDashboard({ workspaceId }) {
             color: "text-blue-500"
         },
         {
+            module: "workspace",
             title: "Social Media Hub",
             description: "Schedule, preview and publish rich content across Meta, X, and LinkedIn.",
             icon: Share2,
@@ -105,10 +146,24 @@ export default function WorkspaceDashboard({ workspaceId }) {
             color: "text-sky-500"
         },
         {
+            module: "crm",
+            title: "DevX(CRM) Suite",
+            description: "Manage pipelines, deals, daily call records, quotations, and customer activities.",
+            icon: LayoutDashboard,
+            href: `/workspace/${workspaceId}/crm`,
+            badge: "CRM Hub",
+            stats: [
+                { label: "Active Leads", value: stats.activeLeads },
+                { label: "Pipeline", value: "Live" }
+            ],
+            color: "text-emerald-500"
+        },
+        {
+            module: "crm",
             title: "Contacts & CRM Vault",
             description: "Centralized customer intelligence, lead qualification, and classification.",
             icon: Users,
-            href: `/workspace/${workspaceId}/contact`,
+            href: `/workspace/${workspaceId}/crm/contacts`,
             badge: "CRM Vault",
             stats: [
                 { label: "Active Contacts", value: stats.activeLeads },
@@ -117,6 +172,7 @@ export default function WorkspaceDashboard({ workspaceId }) {
             color: "text-amber-500"
         },
         {
+            module: "system",
             title: "System & Governance",
             description: "Configure workspace branding, developer webhooks, API keys, and RBAC.",
             icon: Settings,
@@ -130,20 +186,29 @@ export default function WorkspaceDashboard({ workspaceId }) {
         }
     ];
 
-    const recentActivity = [
-        { title: "FlowGenix Prompt Generated", meta: "Claude 3.5 Sonnet • 1,420 tokens", time: "2 mins ago", icon: Bot, color: "text-purple-500" },
-        { title: "WhatsApp Broadcast Delivered", meta: "Campaign 'Summer VIP' sent to 450 contacts", time: "24 mins ago", icon: MessageCircle, color: "text-emerald-500" },
-        { title: "Social Article Published", meta: "Cross-posted to LinkedIn & X", time: "1 hour ago", icon: Share2, color: "text-blue-500" },
-        { title: "System Snapshot Created", meta: "Configuration backup exported", time: "3 hours ago", icon: Database, color: "text-amber-500" },
+    const allRecentActivity = [
+        { module: "flowgenix", title: "FlowGenix Prompt Generated", meta: "Claude 3.5 Sonnet • 1,420 tokens", time: "2 mins ago", icon: Bot, color: "text-purple-500" },
+        { module: "konnectx", title: "WhatsApp Broadcast Delivered", meta: "Campaign 'Summer VIP' sent to 450 contacts", time: "24 mins ago", icon: MessageCircle, color: "text-emerald-500" },
+        { module: "workspace", title: "Social Article Published", meta: "Cross-posted to LinkedIn & X", time: "1 hour ago", icon: Share2, color: "text-blue-500" },
+        { module: "crm", title: "CRM Pipeline & Leads Synced", meta: "Active deals, DCR & 360° contacts updated", time: "Just now", icon: Users, color: "text-amber-500" },
+        { module: "system", title: "System Snapshot Created", meta: "Configuration backup exported", time: "3 hours ago", icon: Database, color: "text-amber-500" },
     ];
 
-    const servicesHealth = [
-        { name: "OpenAI GPT-4o / Omni", status: "Operational", latency: "240ms" },
-        { name: "Google Gemini 2.0 Flash", status: "Operational", latency: "180ms" },
-        { name: "Anthropic Claude 3.5", status: "Operational", latency: "310ms" },
-        { name: "Meta WhatsApp Cloud API", status: "Operational", latency: "95ms" },
-        { name: "Supabase Realtime Engine", status: "Operational", latency: "42ms" },
+    const allServicesHealth = [
+        { module: "flowgenix", name: "OpenAI GPT-4o / Omni", status: "Operational", latency: "240ms" },
+        { module: "flowgenix", name: "Google Gemini 2.0 Flash", status: "Operational", latency: "180ms" },
+        { module: "flowgenix", name: "Anthropic Claude 3.5", status: "Operational", latency: "310ms" },
+        { module: "konnectx", name: "Meta WhatsApp Cloud API", status: "Operational", latency: "95ms" },
+        { module: "crm", name: "CRM Deals & Contacts Engine", status: "Operational", latency: "42ms" },
     ];
+
+    const filterByAccess = (items) =>
+        isFullAdmin ? items : items.filter((item) => allowedModules.has(item.module));
+
+    const quickActions = filterByAccess(allQuickActions);
+    const modules = filterByAccess(allModules);
+    const recentActivity = filterByAccess(allRecentActivity);
+    const servicesHealth = filterByAccess(allServicesHealth);
 
     return (
         <div className="space-y-5 pb-10">
@@ -250,14 +315,16 @@ export default function WorkspaceDashboard({ workspaceId }) {
                                 Real-time events and operations across your workspace
                             </CardDescription>
                         </div>
-                        <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => router.push(`/workspace/${workspaceId}/system/setting`)}
-                            className="h-7 text-[10px] font-semibold text-primary hover:text-primary hover:bg-primary/10"
-                        >
-                            View Telemetry
-                        </Button>
+                        {(isFullAdmin || allowedModules.has("system")) ? (
+                            <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => router.push(`/workspace/${workspaceId}/system/setting`)}
+                                className="h-7 text-[10px] font-semibold text-primary hover:text-primary hover:bg-primary/10"
+                            >
+                                View Telemetry
+                            </Button>
+                        ) : null}
                     </CardHeader>
                     <CardContent className="p-3 space-y-2">
                         {recentActivity.map((act, i) => (

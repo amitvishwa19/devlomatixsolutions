@@ -252,6 +252,15 @@ export function checkPathAccess(pathname, workspaceId, tokenOrUser) {
         }
     }
 
+    const normalizedPath = pathname.endsWith("/") && pathname.length > 1
+        ? pathname.slice(0, -1)
+        : pathname;
+
+    // Allow workspace root Dashboard (/workspace/[workspaceId]) for any authenticated workspace member
+    if (normalizedPath === `/workspace/${workspaceId}`) {
+        return { allowed: true, matchedGroup: null };
+    }
+
     const matchedGroup = getNavGroupForPath(pathname, workspaceId);
 
     // If no specific group matched (e.g. unknown sub-route or generic workspace landing)
