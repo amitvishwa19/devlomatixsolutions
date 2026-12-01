@@ -1,101 +1,423 @@
-import React, { useMemo } from'react'
-import { ROLE } from'@prisma/client'
-import { Activity, Key, Shield, ShieldOff, Users } from'lucide-react'
-import { Button } from'@/components/ui/button'
-import { useSession } from'next-auth/react'
-import { StatCard } from'./dashboard/StatCard'
-import { useAccess } from '@/providers/WorkspaceProvider'
-import { RoleCard } from'./role/RoleCard'
+'use client';
 
+import React, { useMemo, useState } from 'react';
+import {
+    Activity,
+    Key,
+    Shield,
+    Users,
+    Search,
+    CheckCircle2,
+    XCircle,
+    ChevronDown,
+    ChevronRight,
+    ArrowUpRight,
+    Layers,
+} from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
+import { Input } from '@/components/ui/input';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
+import { StatCard } from './dashboard/StatCard';
+import { useAccess } from '@/providers/WorkspaceProvider';
+import { getInitials } from '@/utils/functions';
 
-export default function AccessDashboard({ user }) {
- const { users, roles, permissions } = useAccess()
- const { data: session } = useSession()
+export default function AccessDashboard({ onNavigateTab }) {
+    const { users = [], roles = [], permissions = [] } = useAccess() || {};
+    const [searchQuery, setSearchQuery] = useState('');
+    const [expandedUserIds, setExpandedUserIds] = useState({});
+    const [expandedRoleIds, setExpandedRoleIds] = useState({});
 
+    const activeUsers = useMemo(
+        () => users.filter((u) => u?.isActive !== false),
+        [users]
+    );
 
+    const assignedUsersCount = useMemo(
+        () => users.filter((u) => Array.isArray(u?.roles) && u.roles.length > 0).length,
+        [users]
+    );
 
- const totalUsers = useMemo(() => users?.filter(usr => usr.role !== ROLE.PATIENT), [users])
- const activeUsers = useMemo(() => users?.filter(usr => usr.status === true), [users])
+    const coveragePct = useMemo(() => {
+        if (!users.length) return '0%';
+        return `${Math.round((assignedUsersCount / users.length) * 100)}%`;
+    }, [users.length, assignedUsersCount]);
 
- return (
- <div>
- <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4 mb-8">
+    const permissionsByCategory = useMemo(() => {
+        const map = new Map();
+        for (const p of permissions) {
+            const cat = p?.category || 'General';
+            if (!map.has(cat)) map.set(cat, []);
+            map.get(cat).push(p);
+        }
+        return Array.from(map.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+    }, [permissions]);
 
- <StatCard
- title="Total Users"
- value={totalUsers?.length || 0}
- description={`${activeUsers?.length || 0} currently active`}
- icon={Users}
- trend={{ value: 8, isPositive: true }}
- />
+    const q = searchQuery.trim().toLowerCase();
 
- <StatCard
- title="Total Roles"
- value={roles?.length || 0}
- description="Active role configurations"
- icon={Shield}
- trend={{ value: 12, isPositive: true }}
- />
+    const filteredUsers = useMemo(() => {
+        if (!q) return users;
+        return users.filter((u) => {
+            const roleNames = (u.roles || []).map((r) => r.title || '').join(' ');
+            const permVals = (u.roles || [])
+                .flatMap((r) => (r.permissions || []).map((p) => `${p.title || ''} ${p.value || ''}`))
+                .join(' ');
+            return (
+                (u.displayName || '').toLowerCase().includes(q) ||
+                (u.email || '').toLowerCase().includes(q) ||
+                roleNames.toLowerCase().includes(q) ||
+                permVals.toLowerCase().includes(q)
+            );
+        });
+    }, [users, q]);
 
- <StatCard
- title="Permissions"
- value={permissions?.length || 0}
- description="Across all categories"
- icon={Key}
- />
+    const filteredRoles = useMemo(() => {
+        if (!q) return roles;
+        return roles.filter((r) => {
+            const permVals = (r.permissions || []).map((p) => `${p.title || ''} ${p.value || ''}`).join(' ');
+            return (
+                (r.title || '').toLowerCase().includes(q) ||
+                (r.description || '').toLowerCase().includes(q) ||
+                permVals.toLowerCase().includes(q)
+            );
+        });
+    }, [roles, q]);
 
- <StatCard
- title="Activity"
- value="98%"
- description="System uptime this month"
- icon={Activity}
- trend={{ value: 2, isPositive: true }}
- />
+    const filteredCategories = useMemo(() => {
+        if (!q) return permissionsByCategory;
+        return permissionsByCategory
+            .map(([cat, list]) => {
+                const matched = list.filter(
+                    (p) =>
+                        cat.toLowerCase().includes(q) ||
+                        (p.title || '').toLowerCase().includes(q) ||
+                        (p.value || '').toLowerCase().includes(q) ||
+                        (p.roles || []).some((r) => (r.title || '').toLowerCase().includes(q))
+                );
+                return matched.length > 0 ? [cat, matched] : null;
+            })
+            .filter(Boolean);
+    }, [permissionsByCategory, q]);
 
+    const toggleUserExpand = (id) => {
+        setExpandedUserIds((prev) => ({ ...prev, [id]: !prev[id] }));
+    };
 
- </div>
+    const toggleRoleExpand = (id) => {
+        setExpandedRoleIds((prev) => ({ ...prev, [id]: !prev[id] }));
+    };
 
- {/* Recent Roles */}
- <div className="space-y-6">
+    return (
+        <div className="space-y-6 pb-8">
+            {/* Top KPI Cards */}
+            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+                <StatCard
+                    title="Total Users"
+                    value={users.length}
+                    description={`${activeUsers.length} active • ${users.length - assignedUsersCount} unassigned`}
+                    icon={Users}
+                />
+                <StatCard
+                    title="Total Roles"
+                    value={roles.length}
+                    description="Configured RBAC roles"
+                    icon={Shield}
+                />
+                <StatCard
+                    title="Permissions"
+                    value={permissions.length}
+                    description={`Across ${permissionsByCategory.length} categories`}
+                    icon={Key}
+                />
+                <StatCard
+                    title="Role Coverage"
+                    value={coveragePct}
+                    description={`${assignedUsersCount} of ${users.length} users have roles`}
+                    icon={Activity}
+                />
+            </div>
 
- <div className="flex items-center justify-between">
- <div className="space-y-1">
- <h2 className="text-xl font-bold tracking-tight text-foreground">Recent Roles</h2>
- <p className="text-xs font-semibold text-muted-foreground">Manage and assign roles to your team members.</p>
- </div>
- <Button variant="outline"size='sm'className="rounded-md font-bold border-border/60 hover:bg-muted/50 transition-all">
- View All Roles
- </Button>
- </div>
+            {/* Unified Search Filter */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="relative flex-1 max-w-md">
+                    <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+                    <Input
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        placeholder="Filter all users, roles, and permissions..."
+                        className="pl-9 h-9"
+                    />
+                </div>
+                <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                    <span>Showing {filteredUsers.length} users</span>
+                    <span>•</span>
+                    <span>{filteredRoles.length} roles</span>
+                    <span>•</span>
+                    <span>{permissions.length} permissions</span>
+                </div>
+            </div>
 
- {roles?.length === 0 ? (
- <div className="flex flex-col items-center justify-center p-12 border-2 border-dashed border-border/40 rounded-md bg-muted/5 animate-pulse-subtle group overflow-hidden relative">
- <div className="absolute inset-0 bg-linear-to-br from-primary/5 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-700 pointer-events-none"/>
- <div className="w-16 h-16 bg-muted/20 rounded-md flex items-center justify-center mb-6 border border-border/10 shadow-inner group-hover:scale-110 transition-transform duration-500">
- <ShieldOff className="w-8 h-8 text-muted-foreground/30 group-hover:text-primary/40 transition-colors"/>
- </div>
- <h3 className="text-lg font-bold text-foreground/80 mb-2">No roles found</h3>
- <p className="text-xs font-semibold text-muted-foreground/60 max-w-[200px] text-center leading-relaxed">
- Start by creating a custom role to define access levels for your workspace.
- </p>
- <Button variant="ghost"size="sm"className="mt-6 text-[10px] font-black uppercase tracking-widest text-primary/60 hover:text-primary hover:bg-primary/5 transition-all">
- Create First Role
- </Button>
- </div>
- ) : (
- <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
- {roles?.slice(0, 3).map((role) => (
- <RoleCard
- key={role.id}
- role={role}
- onEdit={() => { }}
- onDelete={() => { }}
- />
- ))}
- </div>
- )}
- </div>
+            {/* 1. All Users with Roles & Effective Permissions */}
+            <Card className="border-border/60">
+                <CardHeader className="pb-3 flex flex-row items-center justify-between space-y-0">
+                    <div>
+                        <CardTitle className="text-base flex items-center gap-2">
+                            <Users className="w-4 h-4 text-primary" />
+                            All Users & Effective Access ({filteredUsers.length})
+                        </CardTitle>
+                        <CardDescription className="text-xs">
+                            Complete list of workspace users, status, assigned roles, and effective permissions.
+                        </CardDescription>
+                    </div>
+                    {onNavigateTab ? (
+                        <Button variant="outline" size="sm" onClick={() => onNavigateTab('users')} className="gap-1 text-xs">
+                            Manage Users <ArrowUpRight className="w-3.5 h-3.5" />
+                        </Button>
+                    ) : null}
+                </CardHeader>
+                <CardContent className="space-y-2">
+                    {filteredUsers.length === 0 ? (
+                        <p className="text-xs text-muted-foreground py-4 text-center">No users match your filter.</p>
+                    ) : (
+                        filteredUsers.map((u) => {
+                            const userRoles = u.roles || [];
+                            const effectivePerms = Array.from(
+                                new Map(
+                                    userRoles
+                                        .flatMap((r) => r.permissions || [])
+                                        .map((p) => [p.id || p.value, p])
+                                ).values()
+                            );
+                            const isExpanded = Boolean(expandedUserIds[u.id]);
 
- </div>
- )
+                            return (
+                                <div key={u.id} className="rounded-lg border border-border/50 bg-card/40 overflow-hidden">
+                                    <div
+                                        onClick={() => toggleUserExpand(u.id)}
+                                        className="p-3 flex flex-col md:flex-row md:items-center justify-between gap-3 cursor-pointer hover:bg-muted/30 transition-colors"
+                                    >
+                                        <div className="flex items-center gap-3 min-w-0">
+                                            {isExpanded ? (
+                                                <ChevronDown className="w-4 h-4 text-muted-foreground shrink-0" />
+                                            ) : (
+                                                <ChevronRight className="w-4 h-4 text-muted-foreground shrink-0" />
+                                            )}
+                                            <Avatar className="h-8 w-8 shrink-0">
+                                                <AvatarImage src={u.avatar || undefined} />
+                                                <AvatarFallback className="text-xs font-semibold">
+                                                    {getInitials(u.displayName || u.email || 'U')}
+                                                </AvatarFallback>
+                                            </Avatar>
+                                            <div className="min-w-0">
+                                                <div className="flex items-center gap-2">
+                                                    <span className="text-sm font-semibold truncate">
+                                                        {u.displayName || u.username || u.email}
+                                                    </span>
+                                                    {u.isActive !== false ? (
+                                                        <Badge variant="outline" className="text-[10px] h-4 px-1.5 border-emerald-500/30 text-emerald-600 gap-1">
+                                                            <CheckCircle2 className="w-2.5 h-2.5" /> Active
+                                                        </Badge>
+                                                    ) : (
+                                                        <Badge variant="outline" className="text-[10px] h-4 px-1.5 border-destructive/30 text-destructive gap-1">
+                                                            <XCircle className="w-2.5 h-2.5" /> Inactive
+                                                        </Badge>
+                                                    )}
+                                                </div>
+                                                <p className="text-xs text-muted-foreground truncate">{u.email}</p>
+                                            </div>
+                                        </div>
+
+                                        <div className="flex items-center gap-2 flex-wrap">
+                                            {userRoles.length === 0 ? (
+                                                <Badge variant="secondary" className="text-[10px]">No RBAC Role</Badge>
+                                            ) : (
+                                                userRoles.map((r) => (
+                                                    <Badge
+                                                        key={r.id}
+                                                        variant="outline"
+                                                        className="text-[11px] font-medium"
+                                                        style={r.color ? { borderColor: `${r.color}55`, color: r.color, backgroundColor: `${r.color}12` } : undefined}
+                                                    >
+                                                        {r.title}
+                                                    </Badge>
+                                                ))
+                                            )}
+                                            <Badge variant="secondary" className="text-[10px]">
+                                                {effectivePerms.length} perms
+                                            </Badge>
+                                        </div>
+                                    </div>
+
+                                    {isExpanded ? (
+                                        <div className="px-4 pb-3 pt-2 border-t border-border/40 bg-muted/15">
+                                            {effectivePerms.length === 0 ? (
+                                                <p className="text-xs text-muted-foreground">No permissions assigned via roles.</p>
+                                            ) : (
+                                                <div className="flex flex-wrap gap-1.5">
+                                                    {effectivePerms.map((p) => (
+                                                        <Badge key={p.id || p.value} variant="outline" className="text-[10px] font-mono">
+                                                            {p.value || p.title}
+                                                        </Badge>
+                                                    ))}
+                                                </div>
+                                            )}
+                                        </div>
+                                    ) : null}
+                                </div>
+                            );
+                        })
+                    )}
+                </CardContent>
+            </Card>
+
+            {/* 2. All Roles & Assigned Users / Permissions */}
+            <Card className="border-border/60">
+                <CardHeader className="pb-3 flex flex-row items-center justify-between space-y-0">
+                    <div>
+                        <CardTitle className="text-base flex items-center gap-2">
+                            <Shield className="w-4 h-4 text-primary" />
+                            All Roles & Assignments ({filteredRoles.length})
+                        </CardTitle>
+                        <CardDescription className="text-xs">
+                            Every role with its assigned users and attached permissions.
+                        </CardDescription>
+                    </div>
+                    {onNavigateTab ? (
+                        <Button variant="outline" size="sm" onClick={() => onNavigateTab('roles')} className="gap-1 text-xs">
+                            Manage Roles <ArrowUpRight className="w-3.5 h-3.5" />
+                        </Button>
+                    ) : null}
+                </CardHeader>
+                <CardContent>
+                    {filteredRoles.length === 0 ? (
+                        <p className="text-xs text-muted-foreground py-4 text-center">No roles match your filter.</p>
+                    ) : (
+                        <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
+                            {filteredRoles.map((r) => {
+                                const roleUsers = r.users || [];
+                                const rolePerms = r.permissions || [];
+                                const isExpanded = Boolean(expandedRoleIds[r.id]);
+
+                                return (
+                                    <div key={r.id} className="p-3.5 rounded-lg border border-border/50 bg-card/40 flex flex-col justify-between gap-3">
+                                        <div className="space-y-2">
+                                            <div className="flex items-center justify-between gap-2">
+                                                <div className="flex items-center gap-2 min-w-0">
+                                                    <span
+                                                        className="w-2.5 h-2.5 rounded-full shrink-0"
+                                                        style={{ backgroundColor: r.color || '#6366f1' }}
+                                                    />
+                                                    <h3 className="text-sm font-bold truncate">{r.title}</h3>
+                                                </div>
+                                                <Badge variant="secondary" className="text-[10px] shrink-0">
+                                                    {roleUsers.length} users • {rolePerms.length} perms
+                                                </Badge>
+                                            </div>
+                                            {r.description ? (
+                                                <p className="text-xs text-muted-foreground line-clamp-2">{r.description}</p>
+                                            ) : null}
+
+                                            {roleUsers.length > 0 ? (
+                                                <div className="flex flex-wrap gap-1 pt-1">
+                                                    {roleUsers.slice(0, 5).map((ru) => (
+                                                        <Badge key={ru.id} variant="outline" className="text-[10px]">
+                                                            {ru.displayName || ru.email}
+                                                        </Badge>
+                                                    ))}
+                                                    {roleUsers.length > 5 ? (
+                                                        <Badge variant="outline" className="text-[10px]">+{roleUsers.length - 5} more</Badge>
+                                                    ) : null}
+                                                </div>
+                                            ) : null}
+                                        </div>
+
+                                        <div className="pt-2 border-t border-border/40 space-y-2">
+                                            <div className="flex flex-wrap gap-1">
+                                                {(isExpanded ? rolePerms : rolePerms.slice(0, 4)).map((p) => (
+                                                    <Badge key={p.id || p.value} variant="outline" className="text-[10px] font-mono">
+                                                        {p.value || p.title}
+                                                    </Badge>
+                                                ))}
+                                                {rolePerms.length === 0 ? (
+                                                    <span className="text-[11px] text-muted-foreground">No permissions attached</span>
+                                                ) : null}
+                                            </div>
+                                            {rolePerms.length > 4 ? (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => toggleRoleExpand(r.id)}
+                                                    className="text-[11px] font-medium text-primary hover:underline"
+                                                >
+                                                    {isExpanded ? 'Show less' : `Show all ${rolePerms.length} permissions`}
+                                                </button>
+                                            ) : null}
+                                        </div>
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    )}
+                </CardContent>
+            </Card>
+
+            {/* 3. All Permissions Grouped by Category */}
+            <Card className="border-border/60">
+                <CardHeader className="pb-3 flex flex-row items-center justify-between space-y-0">
+                    <div>
+                        <CardTitle className="text-base flex items-center gap-2">
+                            <Key className="w-4 h-4 text-primary" />
+                            All Permissions by Category ({permissions.length})
+                        </CardTitle>
+                        <CardDescription className="text-xs">
+                            Full permission catalog grouped by category with assigned roles.
+                        </CardDescription>
+                    </div>
+                    {onNavigateTab ? (
+                        <Button variant="outline" size="sm" onClick={() => onNavigateTab('permissions')} className="gap-1 text-xs">
+                            Manage Permissions <ArrowUpRight className="w-3.5 h-3.5" />
+                        </Button>
+                    ) : null}
+                </CardHeader>
+                <CardContent className="space-y-4">
+                    {filteredCategories.length === 0 ? (
+                        <p className="text-xs text-muted-foreground py-4 text-center">No permissions match your filter.</p>
+                    ) : (
+                        filteredCategories.map(([category, perms]) => (
+                            <div key={category} className="rounded-lg border border-border/50 p-3 space-y-2.5 bg-card/30">
+                                <div className="flex items-center justify-between">
+                                    <div className="flex items-center gap-2">
+                                        <Layers className="w-3.5 h-3.5 text-primary" />
+                                        <span className="text-xs font-bold uppercase tracking-wider">{category}</span>
+                                    </div>
+                                    <Badge variant="secondary" className="text-[10px]">{perms.length}</Badge>
+                                </div>
+                                <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                                    {perms.map((p) => (
+                                        <div key={p.id} className="p-2 rounded border border-border/40 bg-background/60 space-y-1">
+                                            <div className="flex items-center justify-between gap-2">
+                                                <span className="text-xs font-medium truncate">{p.title || p.value}</span>
+                                            </div>
+                                            <p className="text-[10px] font-mono text-muted-foreground truncate">{p.value}</p>
+                                            <div className="flex flex-wrap gap-1 pt-0.5">
+                                                {(p.roles || []).length === 0 ? (
+                                                    <span className="text-[10px] text-muted-foreground">Unassigned</span>
+                                                ) : (
+                                                    (p.roles || []).map((r) => (
+                                                        <Badge key={r.id} variant="outline" className="text-[9px] px-1 py-0 h-4">
+                                                            {r.title}
+                                                        </Badge>
+                                                    ))
+                                                )}
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+                        ))
+                    )}
+                </CardContent>
+            </Card>
+        </div>
+    );
 }

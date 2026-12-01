@@ -64,14 +64,14 @@ export default function Dashboard() {
         }
     };
 
+    const [activeTab, setActiveTab] = useState('dashboard');
+
     const routes = useMemo(() => [
-        { value: 'dashboard', label: 'Dashboard', icon: 'layout-dashboard', component: <AccessDashboard user={session?.user} /> },
+        { value: 'dashboard', label: 'Dashboard', icon: 'layout-dashboard', component: <AccessDashboard user={session?.user} onNavigateTab={setActiveTab} /> },
         { value: 'users', label: 'Users', icon: 'user', component: <Users /> },
         { value: 'roles', label: 'Roles', icon: 'shield-user', component: <Roles /> },
         { value: 'permissions', label: 'Permissions', icon: 'key', component: <PermissionTabs /> }
     ], [session?.user]);
-
-    const [activeTab, setActiveTab] = useState('dashboard');
 
     useEffect(() => {
         if (typeof window !== 'undefined') {
