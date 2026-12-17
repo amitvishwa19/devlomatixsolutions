@@ -1,9 +1,7 @@
 import { NextResponse } from 'next/server';
 import { logCronRequest } from '@/lib/cron-logger';
 import { checkGmailAndNotifyKonnect } from '@/lib/gmail-cron-notifier';
-import { processPendingChatbotReplies } from '@/lib/konnect-chatbot-cron';
 
-const DEFAULT_WORKSPACE_ID = 'cmsbcq4mq0002z0ik2kxdh31f';
 const DEFAULT_PHONE = '9712340450';
 
 async function handleGmailNotifyCron(req) {
@@ -13,7 +11,7 @@ async function handleGmailNotifyCron(req) {
 
     const jobName = searchParams.get('job') || 'Gmail to Konnect Notifier';
     const source = searchParams.get('source') || null;
-    const workspaceId = searchParams.get('workspaceId') || DEFAULT_WORKSPACE_ID;
+    const workspaceId = searchParams.get('workspaceId') || null;
     const phone = searchParams.get('phone') || DEFAULT_PHONE;
     const cronId = searchParams.get('cronId') || null;
     const force = searchParams.get('force') === 'true';
@@ -63,14 +61,9 @@ async function handleGmailNotifyCron(req) {
             force: payload?.force ?? force,
         });
 
-        const chatbotResult = await processPendingChatbotReplies({
-            workspaceId: targetWorkspaceId,
-        });
-
         const durationMs = Date.now() - startTime;
         const responseData = {
             ...result,
-            chatbot: chatbotResult,
             jobName,
             status: result.success ? 'SUCCESS' : 'FAILED',
             timestamp: new Date().toISOString(),
@@ -79,7 +72,7 @@ async function handleGmailNotifyCron(req) {
         const log = await logCronRequest(req, {
             jobName,
             source,
-            workspaceId: payload?.workspaceId || workspaceId,
+            workspaceId: result.workspaceId || targetWorkspaceId,
             cronId,
             status: result.success ? 'SUCCESS' : 'FAILED',
             statusCode: result.success ? 200 : 500,

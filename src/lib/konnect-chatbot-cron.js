@@ -8,9 +8,18 @@ const MAX_TRACKED_IDS = 300;
  * waits briefly for any pending messages to sync, and replies to any
  * recent unmatched messages matching active KonnectLegacyChatbotRule rows.
  */
-export async function processPendingChatbotReplies({ workspaceId, lookbackMinutes = 15 } = {}) {
+export async function processPendingChatbotReplies({ workspaceId = null, lookbackMinutes = 15 } = {}) {
     if (!workspaceId) {
-        return { success: false, message: 'workspaceId is required' };
+        const activeAuth = await db.whatsAppAuth.findFirst({
+            where: { isActive: true },
+            orderBy: { updatedAt: 'desc' },
+            select: { sessionId: true },
+        });
+        workspaceId = activeAuth?.sessionId || null;
+    }
+
+    if (!workspaceId) {
+        return { success: false, message: 'No active Konnect workspace session found' };
     }
 
     const settingsKey = `konnect_chatbot_cron_${workspaceId}`;

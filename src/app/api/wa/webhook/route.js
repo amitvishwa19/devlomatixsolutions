@@ -323,12 +323,45 @@ export async function POST(req) {
                         console.error('[Webhook] Contact Sync Error:', contactErr);
                     }
 
-                    // Phase 2: Trigger Bot Engine
+                    // Phase 2: Record 24h free window + Trigger Bot Engine & Gmail command
                     try {
                         const workspaceId = targetCred.workspaceId;
                         if (workspaceId) {
+                            const cleanFrom = String(from || '').replace(/[^\d]/g, '');
+                            if (cleanFrom) {
+                                const settingsKey = `gmail_cron_notify_${workspaceId}`;
+                                const existing = await db.appSettings.findUnique({ where: { key: settingsKey } }).catch(() => null);
+                                const prev = (existing?.technical && typeof existing.technical === 'object') ? existing.technical : {};
+                                const inboundWindows = { ...(prev.inboundWindows || {}), [cleanFrom]: new Date().toISOString() };
+                                await db.appSettings.upsert({
+                                    where: { key: settingsKey },
+                                    update: { technical: { ...prev, inboundWindows } },
+                                    create: { key: settingsKey, technical: { inboundWindows, notifiedIds: [] } }
+                                }).catch(() => {});
+                            }
+
+                            const normalizedCmd = String(textBody || '').trim().toLowerCase();
+                            if (['mail', 'mails', 'email', 'emails', 'check mail', 'latest mail'].includes(normalizedCmd)) {
+                                const { fetchLatestGmailSummaries } = await import("@/lib/gmail-cron-notifier");
+                                const { decryptCredentialPayload } = await import("@/lib/konnectx-active-credential");
+                                const cloudApi = await import("@/lib/whatsapp-cloud-api");
+                                const gmailRes = await fetchLatestGmailSummaries({ workspaceId, maxMessages: 5 });
+                                const cloudCreds = await decryptCredentialPayload(targetCred.credentials);
+                                if (cloudCreds) {
+                                    let replyText = '📭 No emails found or Gmail is not connected.';
+                                    if (gmailRes.success && gmailRes.emails.length > 0) {
+                                        const lines = gmailRes.emails.map((e, i) => {
+                                            const time = new Date(e.date).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'short', timeStyle: 'short' });
+                                            return `${i + 1}. *${e.subject}*\n   From: ${e.from}\n   Time: ${time}`;
+                                        });
+                                        replyText = `📧 *Latest ${gmailRes.emails.length} Emails (${gmailRes.account})*\n\n${lines.join('\n\n')}`;
+                                    }
+                                    await cloudApi.sendTextMessage(cloudCreds, from, replyText).catch(e => console.error('[Webhook] Gmail Reply Error:', e));
+                                }
+                            }
+
                             const { waBotEngine } = await import("@/app/workspace/[workspaceId]/konnectx/_lib/bot-engine");
-                            waBotEngine.processIncomingMessage(userId, workspaceId, from, textBody).catch(e => console.error('[Webhook] Bot Error:', e));
+                            await waBotEngine.processIncomingMessage(userId, workspaceId, from, textBody).catch(e => console.error('[Webhook] Bot Error:', e));
 
                             // FlowGenix WhatsApp Agent Bridge (only runs if enabled in FlowGenix)
                             const { handleFlowgenixWhatsappMessage } = await import("@/app/workspace/[workspaceId]/flowgenix/_lib/whatsapp-bridge");

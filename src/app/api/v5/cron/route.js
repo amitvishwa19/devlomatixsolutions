@@ -2,7 +2,6 @@ import { NextResponse } from 'next/server';
 import { logCronRequest } from '@/lib/cron-logger';
 import { db } from '@/lib/db';
 import { checkGmailAndNotifyKonnect } from '@/lib/gmail-cron-notifier';
-import { processPendingChatbotReplies } from '@/lib/konnect-chatbot-cron';
 
 /**
  * Common Cron Handler for /api/v5/cron
@@ -60,17 +59,12 @@ async function handleCronRequest(req) {
             }
         }
 
-        // Run Gmail -> Konnect notification check and Chatbot replies when workspaceId or gmail-notify job is specified
+        // Run Gmail -> KonnectX Cloud API notification check when workspaceId or gmail-notify job is specified
         let gmailNotify = null;
-        let chatbot = null;
         if (workspaceId || searchParams.get('job') === 'gmail-notify') {
-            const targetWorkspaceId = workspaceId || 'cmsbcq4mq0002z0ik2kxdh31f';
             gmailNotify = await checkGmailAndNotifyKonnect({
-                workspaceId: targetWorkspaceId,
+                workspaceId,
                 phone: searchParams.get('phone') || '9712340450',
-            });
-            chatbot = await processPendingChatbotReplies({
-                workspaceId: targetWorkspaceId,
             });
         }
 
@@ -84,7 +78,6 @@ async function handleCronRequest(req) {
             env: process.env.NODE_ENV || 'production',
             version: 'v5',
             ...(gmailNotify ? { gmailNotify } : {}),
-            ...(chatbot ? { chatbot } : {}),
         };
 
         const durationMs = Date.now() - startTime;

@@ -1,5 +1,8 @@
 import crypto from "crypto";
 import { NextResponse } from "next/server";
+import { db } from "@/lib/db";
+import { decryptCredentialPayload } from "@/lib/konnectx-active-credential";
+import { waBotEngine } from "@/app/workspace/[workspaceId]/konnectx/_lib/bot-engine";
 import * as cloudApi from "../../../../workspace/[workspaceId]/konnectx/_lib/whatsapp-cloud-api";
 
 export const dynamic = "force-dynamic";
@@ -86,6 +89,34 @@ export async function POST(request) {
         }
 
         console.log("[WEBHOOK] Incoming message:", parsed);
+
+        // Resolve matching WHATSAPP_CLOUD credential by phoneNumberId (or default)
+        const candidates = await db.credentials.findMany({
+            where: { platform: "WHATSAPP_CLOUD" },
+            orderBy: [{ isDefault: "desc" }, { updatedAt: "desc" }],
+        });
+
+        let matchedCred = null;
+        for (const c of candidates) {
+            const payload = await decryptCredentialPayload(c.credentials);
+            const pid = payload?.phoneNumberId || payload?.phone_number_id;
+            if (parsed.phoneNumberId && pid && String(pid) === String(parsed.phoneNumberId)) {
+                matchedCred = c;
+                break;
+            }
+        }
+        if (!matchedCred) {
+            matchedCred = candidates[0] || null;
+        }
+
+        if (matchedCred && parsed.sender?.phone && parsed.message?.text) {
+            await waBotEngine.processIncomingMessage(
+                matchedCred.userId,
+                matchedCred.workspaceId,
+                parsed.sender.phone,
+                parsed.message.text
+            );
+        }
 
         return NextResponse.json({ status: "received" });
     } catch (error) {

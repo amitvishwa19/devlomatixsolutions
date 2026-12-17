@@ -1,19 +1,18 @@
 import { db } from '@/lib/db';
 import { getGmailClient, formatMessage } from '@/lib/gmail';
-import { konnectLegacyManager } from '@/app/workspace/[workspaceId]/konnectx-legacy/_lib/baileys-manager';
+import { decryptCredentialPayload } from '@/lib/konnectx-active-credential';
+import * as cloudApi from '@/lib/whatsapp-cloud-api';
 
 const DEFAULT_PHONE = '9712340450';
 const MAX_TRACKED_IDS = 200;
+const SERVICE_WINDOW_MS = 24 * 60 * 60 * 1000;
 
-function normalizeWhatsAppJid(phone) {
+function normalizePhone(phone) {
     let cleanPhone = String(phone || DEFAULT_PHONE).replace(/[^\d]/g, '');
     if (cleanPhone.length === 10) {
         cleanPhone = `91${cleanPhone}`;
     }
-    return {
-        cleanPhone,
-        jid: `${cleanPhone}@s.whatsapp.net`,
-    };
+    return cleanPhone;
 }
 
 function formatISTTime(isoDate) {
@@ -28,24 +27,127 @@ function formatISTTime(isoDate) {
     }
 }
 
+async function getWorkspaceCloudCredentials(workspaceId) {
+    let credential = await db.credentials.findFirst({
+        where: { workspaceId, platform: 'WHATSAPP_CLOUD', isDefault: true },
+        orderBy: { updatedAt: 'desc' },
+    });
+    if (!credential) {
+        credential = await db.credentials.findFirst({
+            where: { workspaceId, platform: 'WHATSAPP_CLOUD' },
+            orderBy: { updatedAt: 'desc' },
+        });
+    }
+    if (!credential) return null;
+    return decryptCredentialPayload(credential.credentials);
+}
+
+/**
+ * Checks whether the 24-hour free Customer Service Window is open for `cleanPhone`.
+ */
+async function isServiceWindowOpen(workspaceId, cleanPhone, prevState) {
+    const now = Date.now();
+    const stateTs = prevState?.inboundWindows?.[cleanPhone]
+        ? new Date(prevState.inboundWindows[cleanPhone]).getTime()
+        : 0;
+
+    if (stateTs && now - stateTs < SERVICE_WINDOW_MS) {
+        return { open: true, lastInboundAt: new Date(stateTs).toISOString() };
+    }
+
+    // Fallback: check latest inbound WhatsAppMessage from this phone
+    const latestInbound = await db.whatsAppMessage.findFirst({
+        where: {
+            jid: `${cleanPhone}@s.whatsapp.net`,
+            fromMe: false,
+        },
+        orderBy: { createdAt: 'desc' },
+        select: { createdAt: true },
+    });
+
+    if (latestInbound?.createdAt && now - new Date(latestInbound.createdAt).getTime() < SERVICE_WINDOW_MS) {
+        return { open: true, lastInboundAt: latestInbound.createdAt.toISOString() };
+    }
+
+    return { open: false, lastInboundAt: latestInbound?.createdAt?.toISOString() || null };
+}
+
+/**
+ * Fetch latest emails formatted for WhatsApp (used by both cron and Jarvis MAIL command).
+ */
+export async function fetchLatestGmailSummaries({ workspaceId = null, maxMessages = 5, unreadOnly = false } = {}) {
+    const credential = await db.credentials.findFirst({
+        where: {
+            ...(workspaceId ? { workspaceId } : {}),
+            platform: { in: ['GMAIL', 'gmail', 'Gmail', 'GOOGLE', 'google', 'Google'] },
+            status: 'connected',
+        },
+        orderBy: { updatedAt: 'desc' },
+    });
+
+    const resolvedWorkspaceId = workspaceId || credential?.workspaceId;
+    if (!credential || !resolvedWorkspaceId) {
+        return { success: false, message: 'No connected Gmail/Google credential found', emails: [] };
+    }
+
+    const gmail = await getGmailClient(null, credential.id);
+    const listRes = await gmail.users.messages.list({
+        userId: 'me',
+        ...(unreadOnly ? { q: 'is:unread newer_than:1d' } : {}),
+        maxResults: maxMessages,
+    });
+
+    const rawMessages = listRes.data.messages || [];
+    const emails = [];
+    for (const m of rawMessages) {
+        const msg = await gmail.users.messages.get({
+            userId: 'me',
+            id: m.id,
+            format: 'metadata',
+            metadataHeaders: ['Subject', 'From', 'Date'],
+        });
+        emails.push(formatMessage(msg));
+    }
+
+    return {
+        success: true,
+        workspaceId: resolvedWorkspaceId,
+        account: credential.profile,
+        emails,
+    };
+}
+
 /**
  * Checks connected Gmail account for a workspace and sends WhatsApp intimations
- * via Konnect (konnectLegacyManager) for any newly arrived unread emails.
+ * via KonnectX (WhatsApp Cloud API) inside the free 24-hour Service window.
  */
 export async function checkGmailAndNotifyKonnect({
-    workspaceId,
+    workspaceId = null,
     phone = DEFAULT_PHONE,
     maxMessages = 10,
     force = false,
 } = {}) {
-    if (!workspaceId) {
-        return { success: false, message: 'workspaceId is required' };
+    const cleanPhone = normalizePhone(phone);
+
+    // 1. Fetch Gmail credential & recent messages
+    const gmailResult = await fetchLatestGmailSummaries({
+        workspaceId,
+        maxMessages,
+        unreadOnly: !force,
+    });
+
+    if (!gmailResult.success) {
+        return {
+            success: false,
+            phone: cleanPhone,
+            message: gmailResult.message,
+        };
     }
 
-    const { cleanPhone, jid } = normalizeWhatsAppJid(phone);
-    const settingsKey = `gmail_cron_notify_${workspaceId}`;
+    const resolvedWorkspaceId = gmailResult.workspaceId;
+    const settingsKey = `gmail_cron_notify_${resolvedWorkspaceId}`;
 
-    // 1. Load deduplication state from AppSettings
+    // 2. Load deduplication & 24h window state from AppSettings
     const existingSetting = await db.appSettings.findUnique({
         where: { key: settingsKey },
     });
@@ -57,95 +159,87 @@ export async function checkGmailAndNotifyKonnect({
     const notifiedSet = new Set(prevNotifiedIds);
     const lastCheckedAt = prevState.lastCheckedAt ? new Date(prevState.lastCheckedAt).getTime() : null;
 
-    // 2. Find connected Gmail/Google credential for this workspace
-    const credential = await db.credentials.findFirst({
-        where: {
-            workspaceId,
-            platform: { in: ['GMAIL', 'gmail', 'Gmail', 'GOOGLE', 'google', 'Google'] },
-            status: 'connected',
-        },
-        orderBy: { updatedAt: 'desc' },
-    });
-
-    if (!credential) {
+    // 3. Verify 24h free Service window (skip if expired unless force=true)
+    const windowStatus = await isServiceWindowOpen(resolvedWorkspaceId, cleanPhone, prevState);
+    if (!force && !windowStatus.open) {
         return {
-            success: false,
-            workspaceId,
+            success: true,
+            workspaceId: resolvedWorkspaceId,
+            account: gmailResult.account,
             phone: cleanPhone,
-            message: 'No connected Gmail/Google credential found for workspace',
+            channel: 'WHATSAPP_CLOUD',
+            windowOpen: false,
+            lastInboundAt: windowStatus.lastInboundAt,
+            checked: gmailResult.emails.length,
+            newEmails: 0,
+            notifiedCount: 0,
+            message: '24h Customer Service window expired. Send any message (e.g. Jarvis or START) to reopen free alerts.',
         };
     }
 
-    // 3. Fetch recent messages from Gmail
-    const gmail = await getGmailClient(null, credential.id);
-    const listRes = await gmail.users.messages.list({
-        userId: 'me',
-        ...(force ? {} : { q: 'is:unread newer_than:1d' }),
-        maxResults: maxMessages,
+    // 4. Filter to unseen emails
+    const newEmails = gmailResult.emails.filter((email) => {
+        if (force) return true;
+        if (notifiedSet.has(email.id)) return false;
+        const msgTime = new Date(email.date).getTime();
+        if (lastCheckedAt && msgTime < lastCheckedAt - 60_000) {
+            notifiedSet.add(email.id);
+            return false;
+        }
+        return true;
     });
 
-    const rawMessages = listRes.data.messages || [];
-    if (rawMessages.length === 0) {
+    if (newEmails.length === 0) {
         await db.appSettings.upsert({
             where: { key: settingsKey },
             update: {
                 technical: {
                     ...prevState,
                     lastCheckedAt: new Date().toISOString(),
-                    notifiedIds: prevNotifiedIds.slice(-MAX_TRACKED_IDS),
+                    notifiedIds: Array.from(notifiedSet).slice(-MAX_TRACKED_IDS),
                 },
             },
             create: {
                 key: settingsKey,
                 technical: {
                     lastCheckedAt: new Date().toISOString(),
-                    notifiedIds: [],
+                    notifiedIds: Array.from(notifiedSet).slice(-MAX_TRACKED_IDS),
                 },
             },
         });
 
         return {
             success: true,
-            workspaceId,
-            account: credential.profile,
+            workspaceId: resolvedWorkspaceId,
+            account: gmailResult.account,
             phone: cleanPhone,
-            checked: 0,
+            channel: 'WHATSAPP_CLOUD',
+            windowOpen: windowStatus.open,
+            checked: gmailResult.emails.length,
             newEmails: 0,
             notifiedCount: 0,
         };
     }
 
-    // 4. Fetch metadata & filter to unseen messages
-    const detailedMessages = [];
-    for (const m of rawMessages) {
-        if (!force && notifiedSet.has(m.id)) continue;
-
-        const msg = await gmail.users.messages.get({
-            userId: 'me',
-            id: m.id,
-            format: 'metadata',
-            metadataHeaders: ['Subject', 'From', 'Date'],
-        });
-        const formatted = formatMessage(msg);
-        const msgTime = new Date(formatted.date).getTime();
-
-        // If we have a previous check timestamp, skip messages significantly older than it
-        if (!force && lastCheckedAt && msgTime < lastCheckedAt - 60_000) {
-            notifiedSet.add(m.id);
-            continue;
-        }
-
-        detailedMessages.push(formatted);
+    // 5. Load WhatsApp Cloud API credentials
+    const cloudCreds = await getWorkspaceCloudCredentials(resolvedWorkspaceId);
+    if (!cloudCreds) {
+        return {
+            success: false,
+            workspaceId: resolvedWorkspaceId,
+            phone: cleanPhone,
+            message: 'No WHATSAPP_CLOUD credential found for workspace',
+        };
     }
 
     // Send oldest -> newest
-    detailedMessages.sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+    newEmails.sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
 
     let notifiedCount = 0;
     const sentSubjects = [];
     const errors = [];
 
-    for (const email of detailedMessages) {
+    for (const email of newEmails) {
         const preview = (email.snippet || '').replace(/\s+/g, ' ').trim().slice(0, 180);
         const text = [
             '📧 *New Email Received*',
@@ -157,22 +251,23 @@ export async function checkGmailAndNotifyKonnect({
             .filter(Boolean)
             .join('\n');
 
-        try {
-            await konnectLegacyManager.sendMessage(workspaceId, jid, text);
+        const res = await cloudApi.sendTextMessage(cloudCreds, cleanPhone, text);
+        if (res.success) {
             notifiedSet.add(email.id);
             notifiedCount += 1;
             sentSubjects.push(email.subject);
-        } catch (err) {
-            errors.push({ id: email.id, subject: email.subject, error: err.message });
+        } else {
+            errors.push({ id: email.id, subject: email.subject, error: res.error });
         }
     }
 
-    // 5. Persist updated state
+    // 6. Persist updated state
     const updatedNotifiedIds = Array.from(notifiedSet).slice(-MAX_TRACKED_IDS);
     await db.appSettings.upsert({
         where: { key: settingsKey },
         update: {
             technical: {
+                ...prevState,
                 lastCheckedAt: new Date().toISOString(),
                 notifiedIds: updatedNotifiedIds,
             },
@@ -188,11 +283,13 @@ export async function checkGmailAndNotifyKonnect({
 
     return {
         success: errors.length === 0,
-        workspaceId,
-        account: credential.profile,
+        workspaceId: resolvedWorkspaceId,
+        account: gmailResult.account,
         phone: cleanPhone,
-        checked: rawMessages.length,
-        newEmails: detailedMessages.length,
+        channel: 'WHATSAPP_CLOUD',
+        windowOpen: windowStatus.open,
+        checked: gmailResult.emails.length,
+        newEmails: newEmails.length,
         notifiedCount,
         sentSubjects,
         ...(errors.length > 0 ? { errors } : {}),
