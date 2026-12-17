@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { logCronRequest } from '@/lib/cron-logger';
 import { checkGmailAndNotifyKonnect } from '@/lib/gmail-cron-notifier';
+import { processPendingChatbotReplies } from '@/lib/konnect-chatbot-cron';
 
 const DEFAULT_WORKSPACE_ID = 'cmsbcq4mq0002z0ik2kxdh31f';
 const DEFAULT_PHONE = '9712340450';
@@ -54,16 +55,22 @@ async function handleGmailNotifyCron(req) {
             }
         }
 
+        const targetWorkspaceId = payload?.workspaceId || workspaceId;
         const result = await checkGmailAndNotifyKonnect({
-            workspaceId: payload?.workspaceId || workspaceId,
+            workspaceId: targetWorkspaceId,
             phone: payload?.phone || phone,
             maxMessages: payload?.limit || maxMessages,
             force: payload?.force ?? force,
         });
 
+        const chatbotResult = await processPendingChatbotReplies({
+            workspaceId: targetWorkspaceId,
+        });
+
         const durationMs = Date.now() - startTime;
         const responseData = {
             ...result,
+            chatbot: chatbotResult,
             jobName,
             status: result.success ? 'SUCCESS' : 'FAILED',
             timestamp: new Date().toISOString(),
