@@ -11,6 +11,13 @@ import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
+    Dialog,
+    DialogContent,
+    DialogHeader,
+    DialogTitle,
+    DialogDescription,
+} from "@/components/ui/dialog";
+import {
     Plus,
     Loader2,
     Settings2,
@@ -26,6 +33,15 @@ import {
     CheckCircle2,
     AlertCircle,
     RefreshCw,
+    Mail,
+    Calendar,
+    Facebook,
+    Linkedin,
+    Instagram,
+    Twitter,
+    Youtube,
+    Share2,
+    Globe,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { toast } from 'sonner';
@@ -63,6 +79,19 @@ const CREDENTIAL_TYPES = [
     { id: 'other', name: 'Other', icon: 'settings-2', description: 'Other Credentials' },
 ];
 
+const AVAILABLE_CONNECTORS = [
+    { id: 'gmail', name: 'Gmail', description: 'Connect your Gmail account', category: 'Google', type: 'google_oauth', icon: Mail, color: 'text-red-400 bg-red-500/10 border-red-500/20' },
+    { id: 'google_calendar', name: 'Google Calendar', description: 'Sync calendars and events', category: 'Google', type: 'google_oauth', icon: Calendar, color: 'text-blue-400 bg-blue-500/10 border-blue-500/20' },
+    { id: 'facebook', platform: 'FACEBOOK', name: 'Facebook', description: 'Connect Facebook Pages', category: 'Social', type: 'social', icon: Facebook, color: 'text-blue-500 bg-blue-500/10 border-blue-500/20' },
+    { id: 'linkedin', platform: 'LINKEDIN', name: 'LinkedIn', description: 'Connect LinkedIn profile & pages', category: 'Social', type: 'social', icon: Linkedin, color: 'text-sky-400 bg-sky-500/10 border-sky-500/20' },
+    { id: 'instagram', platform: 'INSTAGRAM', name: 'Instagram', description: 'Connect Instagram accounts', category: 'Social', type: 'social', icon: Instagram, color: 'text-pink-400 bg-pink-500/10 border-pink-500/20' },
+    { id: 'twitter', platform: 'TWITTER', name: 'X / Twitter', description: 'Connect X / Twitter account', category: 'Social', type: 'social', icon: Twitter, color: 'text-zinc-300 bg-zinc-500/10 border-zinc-500/20' },
+    { id: 'youtube', platform: 'YOUTUBE', name: 'YouTube', description: 'Connect YouTube channel', category: 'Social', type: 'social', icon: Youtube, color: 'text-red-500 bg-red-500/10 border-red-500/20' },
+    { id: 'tiktok', platform: 'TIKTOK', name: 'TikTok', description: 'Connect TikTok account', category: 'Social', type: 'social', icon: Share2, color: 'text-cyan-400 bg-cyan-500/10 border-cyan-500/20' },
+    { id: 'pinterest', platform: 'PINTEREST', name: 'Pinterest', description: 'Connect Pinterest boards', category: 'Social', type: 'social', icon: Globe, color: 'text-rose-400 bg-rose-500/10 border-rose-500/20' },
+    { id: 'reddit', platform: 'REDDIT', name: 'Reddit', description: 'Connect Reddit account', category: 'Social', type: 'social', icon: MessageSquare, color: 'text-orange-400 bg-orange-500/10 border-orange-500/20' },
+];
+
 export default function ConnectorSetting() {
     const params = useParams();
     const workspaceId = params?.workspaceId;
@@ -73,6 +102,9 @@ export default function ConnectorSetting() {
     const [deletingAccountId, setDeletingAccountId] = useState(null);
     const [isDeleting, setIsDeleting] = useState(false);
     const [showNewFormFor, setShowNewFormFor] = useState(null); // null or 'WHATSAPP_CLOUD', 'SUPABASE', 'SOCIAL'
+    const [isAddConnectorOpen, setIsAddConnectorOpen] = useState(false);
+    const [activeAccordion, setActiveAccordion] = useState('');
+    const [selectedSocialPlatform, setSelectedSocialPlatform] = useState(null);
 
     const fetchCredentials = async () => {
         if (!workspaceId) return;
@@ -98,6 +130,27 @@ export default function ConnectorSetting() {
         fetchCredentials();
         setEditingAccount(null);
         setShowNewFormFor(null);
+        setSelectedSocialPlatform(null);
+    };
+
+    const handleSelectConnector = (connector) => {
+        if (connector.type === 'google_oauth') {
+            if (!workspaceId) {
+                toast.error('Workspace ID is missing');
+                return;
+            }
+            const returnTo = window.location.pathname;
+            window.location.href = `/api/connect/google?workspaceId=${workspaceId}&service=${connector.id}&returnTo=${encodeURIComponent(returnTo)}`;
+            return;
+        }
+
+        if (connector.type === 'social') {
+            setIsAddConnectorOpen(false);
+            setEditingAccount(null);
+            setSelectedSocialPlatform(connector.platform);
+            setShowNewFormFor('SOCIAL');
+            setActiveAccordion('social');
+        }
     };
 
     const handleDeleteCredential = async (id) => {
@@ -129,12 +182,24 @@ export default function ConnectorSetting() {
 
     const whatsappCloudAccounts = credentials.filter(c => c.platform?.toUpperCase() === 'WHATSAPP_CLOUD');
     const supabaseAccounts = credentials.filter(c => c.platform?.toUpperCase() === 'SUPABASE');
-    const googleAccounts = credentials.filter(c => c.platform?.toUpperCase() === 'GOOGLE');
+    const googleAccounts = credentials.filter(c => ['GOOGLE', 'GMAIL', 'GOOGLE_CALENDAR'].includes(c.platform?.toUpperCase()));
     const socialAccounts = credentials.filter(c => c.type?.toLowerCase() === 'social');
 
     return (
         <div className="space-y-4">
-            <Accordion type="single" collapsible className="w-full space-y-2">
+            <div className="flex justify-end">
+                <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setIsAddConnectorOpen(true)}
+                    className="border-dashed border-white/20 hover:border-primary/50 text-xs h-9"
+                >
+                    <Plus className="w-3.5 h-3.5 mr-2" />
+                    Add New Connector
+                </Button>
+            </div>
+            <Accordion type="single" collapsible value={activeAccordion} onValueChange={setActiveAccordion} className="w-full space-y-2">
                 {/* Whatsapp Cloud API */}
                 <AccordionItem value="whatsapp-cloud" className="border border-white/10 rounded-lg bg-background/10 overflow-hidden">
                     <AccordionTrigger className="px-4 py-3 hover:no-underline hover:bg-card transition-all">
@@ -459,6 +524,7 @@ export default function ConnectorSetting() {
                                             onClick={() => {
                                                 setShowNewFormFor(null);
                                                 setEditingAccount(null);
+                                                setSelectedSocialPlatform(null);
                                             }}
                                         >
                                             Back to List
@@ -466,6 +532,7 @@ export default function ConnectorSetting() {
                                     </div>
                                     <SocialMediaForm
                                         initialData={editingAccount}
+                                        defaultPlatform={selectedSocialPlatform}
                                         onSuccess={handleSuccess}
                                     />
                                 </div>
@@ -491,7 +558,7 @@ export default function ConnectorSetting() {
                     </AccordionTrigger>
                     <AccordionContent className="px-4 pb-4 pt-2">
                         <div className="space-y-4 pt-2">
-                            {showNewFormFor === 'GOOGLE' || (editingAccount && editingAccount.platform === 'GOOGLE') ? (
+                            {showNewFormFor === 'GOOGLE' || (editingAccount && ['GOOGLE', 'GMAIL', 'GOOGLE_CALENDAR'].includes(editingAccount.platform?.toUpperCase())) ? (
                                 <div className="p-4 rounded-xl bg-white/5 border border-white/10 space-y-4">
                                     <div className="flex items-center justify-between">
                                         <h3 className="text-xs font-bold text-zinc-400 uppercase tracking-widest flex items-center gap-2">
@@ -532,8 +599,10 @@ export default function ConnectorSetting() {
                                                             <div className="text-[10px] font-bold text-rose-500">G</div>
                                                         </div>
                                                         <div>
-                                                            <p className="text-xs font-medium text-zinc-200">{account.profile}</p>
-                                                            <p className="text-[10px] text-zinc-500">Google Cloud Platform</p>
+                                                            <p className="text-xs font-medium text-zinc-200">{account.profileName}</p>
+                                                            <p className="text-[10px] text-zinc-500">
+                                                                {account.platform === 'GMAIL' ? 'Gmail' : account.platform === 'GOOGLE_CALENDAR' ? 'Google Calendar' : 'Google Cloud Platform'}
+                                                            </p>
                                                         </div>
                                                     </div>
                                                     <div className="flex items-center gap-2">
@@ -580,6 +649,40 @@ export default function ConnectorSetting() {
                     </AccordionContent>
                 </AccordionItem>
             </Accordion>
+
+            {/* Add New Connector Modal */}
+            <Dialog open={isAddConnectorOpen} onOpenChange={setIsAddConnectorOpen}>
+                <DialogContent className="sm:max-w-[600px] border border-white/10 bg-[#0A0A0A]">
+                    <DialogHeader>
+                        <DialogTitle className="text-base font-semibold text-white">Add New Connector</DialogTitle>
+                        <DialogDescription className="text-xs text-zinc-400">
+                            Choose a service or social network to connect.
+                        </DialogDescription>
+                    </DialogHeader>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-[60vh] overflow-y-auto pr-1 pt-2">
+                        {AVAILABLE_CONNECTORS.map((connector) => {
+                            const IconComponent = connector.icon;
+                            return (
+                                <button
+                                    key={connector.id}
+                                    type="button"
+                                    onClick={() => handleSelectConnector(connector)}
+                                    className="flex items-center gap-3 p-3 rounded-lg border border-white/10 bg-white/5 hover:border-primary/40 hover:bg-white/10 transition-colors text-left"
+                                >
+                                    <div className={`p-2 rounded-lg border ${connector.color}`}>
+                                        <IconComponent className="w-4 h-4" />
+                                    </div>
+                                    <div className="min-w-0 flex-1">
+                                        <div className="text-sm font-medium text-white truncate">{connector.name}</div>
+                                        <div className="text-[11px] text-zinc-400 truncate">{connector.description}</div>
+                                    </div>
+                                    <ChevronRight className="w-4 h-4 text-zinc-500 shrink-0" />
+                                </button>
+                            );
+                        })}
+                    </div>
+                </DialogContent>
+            </Dialog>
 
             {/* Delete Confirmation Modal */}
             <AnimatePresence>

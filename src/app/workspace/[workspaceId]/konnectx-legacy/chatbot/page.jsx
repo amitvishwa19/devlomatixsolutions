@@ -104,7 +104,7 @@ export default function KonnectChatbotPage() {
         }
     };
 
-    const handleAddRule = (e) => {
+    const handleAddRule = async (e) => {
         e.preventDefault();
         if (!ruleKeyword.trim() || !ruleResponse.trim()) {
             toast.error("Keyword and response text are required");
@@ -119,11 +119,33 @@ export default function KonnectChatbotPage() {
             active: true
         };
 
-        setRules(prev => [...prev, newRule]);
+        const nextRules = [...rules, newRule];
+        setRules(nextRules);
         setIsAddRuleOpen(false);
         setRuleKeyword('');
         setRuleResponse('');
-        toast.success("Rule added! Click 'Save Changes' to apply.");
+
+        setSaving(true);
+        try {
+            const res = await saveChatbotConfigAction(workspaceId, {
+                active,
+                aiEnabled,
+                model,
+                systemPrompt,
+                temperature,
+                rules: nextRules
+            });
+            if (res.success) {
+                toast.success("Rule added and saved!");
+                await loadConfig();
+            } else {
+                toast.error(res.error || "Rule added locally, click 'Save Changes' to persist.");
+            }
+        } catch {
+            toast.error("Rule added locally, click 'Save Changes' to persist.");
+        } finally {
+            setSaving(false);
+        }
     };
 
     const handleDeleteRule = (id) => {

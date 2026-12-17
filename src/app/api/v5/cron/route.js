@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { logCronRequest } from '@/lib/cron-logger';
 import { db } from '@/lib/db';
+import { checkGmailAndNotifyKonnect } from '@/lib/gmail-cron-notifier';
 
 /**
  * Common Cron Handler for /api/v5/cron
@@ -58,6 +59,15 @@ async function handleCronRequest(req) {
             }
         }
 
+        // Run Gmail -> Konnect notification check when workspaceId or gmail-notify job is specified
+        let gmailNotify = null;
+        if (workspaceId || searchParams.get('job') === 'gmail-notify') {
+            gmailNotify = await checkGmailAndNotifyKonnect({
+                workspaceId: workspaceId || 'cmsbcq4mq0002z0ik2kxdh31f',
+                phone: searchParams.get('phone') || '9712340450',
+            });
+        }
+
         // Perform any scheduled tasks or health checks if needed
         const responseData = {
             success: true,
@@ -66,7 +76,8 @@ async function handleCronRequest(req) {
             message: 'Cron request processed and logged to CronLog table',
             timestamp: new Date().toISOString(),
             env: process.env.NODE_ENV || 'production',
-            version: 'v5'
+            version: 'v5',
+            ...(gmailNotify ? { gmailNotify } : {}),
         };
 
         const durationMs = Date.now() - startTime;

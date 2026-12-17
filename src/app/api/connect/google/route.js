@@ -5,6 +5,7 @@ import { authOptions } from "@/app/api/auth/[...nextauth]/options";
 export async function GET(request) {
     const { searchParams } = new URL(request.url);
     const workspaceId = searchParams.get('workspaceId');
+    const service = (searchParams.get('service') || 'google').toLowerCase();
     const returnTo = searchParams.get('returnTo') || `/workspace/${workspaceId}/system/setting`;
 
     if (!workspaceId) {
@@ -18,22 +19,37 @@ export async function GET(request) {
 
     const clientId = process.env.GOOGLE_ID;
     const redirectUri = `${process.env.NEXTAUTH_URL}/api/connect/google/callback`;
-    
-    // Scopes required for identity and basic access
-    // You can add more scopes here (e.g. calendar, drive) if needed
-    const scopes = [
+
+    const baseScopes = [
         'https://www.googleapis.com/auth/userinfo.email',
         'https://www.googleapis.com/auth/userinfo.profile',
-        'https://www.googleapis.com/auth/gmail.readonly',
-        'https://www.googleapis.com/auth/gmail.send',
-        'https://www.googleapis.com/auth/gmail.modify',
-        'openid'
-    ].join(' ');
+        'openid',
+    ];
 
-    const state = JSON.stringify({ 
-        workspaceId, 
+    const serviceScopes = {
+        gmail: [
+            'https://www.googleapis.com/auth/gmail.readonly',
+            'https://www.googleapis.com/auth/gmail.send',
+            'https://www.googleapis.com/auth/gmail.modify',
+        ],
+        google_calendar: [
+            'https://www.googleapis.com/auth/calendar',
+            'https://www.googleapis.com/auth/calendar.events',
+        ],
+        google: [
+            'https://www.googleapis.com/auth/gmail.readonly',
+            'https://www.googleapis.com/auth/gmail.send',
+            'https://www.googleapis.com/auth/gmail.modify',
+        ],
+    };
+
+    const scopes = [...baseScopes, ...(serviceScopes[service] || serviceScopes.google)].join(' ');
+
+    const state = JSON.stringify({
+        workspaceId,
         userId: session.user.userId || session.user.id,
-        returnTo
+        returnTo,
+        service,
     });
 
     const googleAuthUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');

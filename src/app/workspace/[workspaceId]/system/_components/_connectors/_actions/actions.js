@@ -25,7 +25,7 @@ export async function fetchCredentialsAction(workspaceId) {
                 workspaceId,
                 OR: [
                     { userId },
-                    { platform: { in: ['GMAIL', 'gmail', 'Gmail', 'GOOGLE', 'google', 'Google'] } }
+                    { platform: { in: ['GMAIL', 'gmail', 'Gmail', 'GOOGLE', 'google', 'Google', 'GOOGLE_CALENDAR', 'google_calendar'] } }
                 ]
             },
             orderBy: { createdAt: 'desc' }

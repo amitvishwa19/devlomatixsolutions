@@ -258,6 +258,74 @@ class KonnectLegacyManager {
     }
 
     /**
+     * Evaluate active KonnectLegacyChatbotRule entries for an incoming real-time message
+     */
+    async handleChatbotAutoReply(sessionId, msg) {
+        try {
+            if (!msg || !msg.message || !msg.key) return;
+            if (!this.botSentMessageIds) this.botSentMessageIds = new Set();
+
+            const msgId = msg.key.id;
+            if (msgId && this.botSentMessageIds.has(msgId)) return;
+
+            const jid = msg.key.remoteJid;
+            if (!jid || jid === 'status@broadcast' || jid.includes('@g.us')) return;
+
+            // If fromMe is true, only allow self-chat ("Message Yourself") so outgoing replies to others never trigger rules
+            if (msg.key.fromMe) {
+                const state = this.getSessionState(sessionId);
+                const normalizeJid = (val) => (val || '').replace(/:\d+@/, '@');
+                const myJid = normalizeJid(state.sock?.user?.id || state.sock?.authState?.creds?.me?.id);
+                const myLid = normalizeJid(state.sock?.user?.lid || state.sock?.authState?.creds?.me?.lid);
+                const targetJid = normalizeJid(jid);
+                const isSelfChat = (myJid && targetJid === myJid) || (myLid && targetJid === myLid);
+                if (!isSelfChat) return;
+            }
+
+            const content = extractMessageContent(msg);
+            const rawText = content?.text?.trim();
+            if (!rawText) return;
+
+            const rules = await db.konnectLegacyChatbotRule.findMany({
+                where: { workspaceId: sessionId, active: true },
+                orderBy: { createdAt: 'asc' },
+            });
+
+            if (!rules || rules.length === 0) return;
+
+            const normalizedText = rawText.toLowerCase();
+            const matchedRule = rules.find((rule) => {
+                const keyword = (rule.keyword || '').trim().toLowerCase();
+                if (!keyword) return false;
+
+                switch (rule.matchType) {
+                    case 'exact':
+                        return normalizedText === keyword;
+                    case 'starts_with':
+                        return normalizedText.startsWith(keyword);
+                    case 'contains':
+                    default:
+                        return normalizedText.includes(keyword);
+                }
+            });
+
+            if (matchedRule?.response) {
+                console.log(`[KONNECT-LEGACY] Chatbot rule "${matchedRule.keyword}" matched for ${jid}`);
+                const sent = await this.sendMessage(sessionId, jid, matchedRule.response);
+                if (sent?.key?.id) {
+                    this.botSentMessageIds.add(sent.key.id);
+                    if (this.botSentMessageIds.size > 200) {
+                        const first = this.botSentMessageIds.values().next().value;
+                        this.botSentMessageIds.delete(first);
+                    }
+                }
+            }
+        } catch (err) {
+            console.warn('[KONNECT-LEGACY] Chatbot auto-reply error:', err.message);
+        }
+    }
+
+    /**
      * Helper to save incoming or synced message to isolated table
      */
     async saveIncomingMessage(sessionId, msg) {
@@ -622,6 +690,9 @@ class KonnectLegacyManager {
                 if (Array.isArray(messages)) {
                     for (const msg of messages) {
                         await this.saveIncomingMessage(sessionId, msg);
+                        if (type === 'notify') {
+                            await this.handleChatbotAutoReply(sessionId, msg);
+                        }
                     }
                 }
             });

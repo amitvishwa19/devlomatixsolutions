@@ -21,6 +21,9 @@ import {
     Linkedin,
     Instagram,
     Youtube,
+    Share2,
+    Globe,
+    MessageSquare,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
@@ -35,9 +38,12 @@ const SOCIAL_PLATFORMS = [
     { id: 'TWITTER', name: 'X / Twitter', icon: Twitter },
     { id: 'LINKEDIN', name: 'LinkedIn', icon: Linkedin },
     { id: 'YOUTUBE', name: 'YouTube', icon: Youtube },
+    { id: 'TIKTOK', name: 'TikTok', icon: Share2 },
+    { id: 'PINTEREST', name: 'Pinterest', icon: Globe },
+    { id: 'REDDIT', name: 'Reddit', icon: MessageSquare },
 ];
 
-export default function SocialMediaForm({ initialData, onSuccess }) {
+export default function SocialMediaForm({ initialData, defaultPlatform, onSuccess }) {
     const params = useParams();
     const workspaceId = params?.workspaceId;
 
@@ -45,7 +51,7 @@ export default function SocialMediaForm({ initialData, onSuccess }) {
     const [isSaving, setIsSaving] = useState(false);
     const [isDeleting, setIsDeleting] = useState(false);
 
-    const [platform, setPlatform] = useState(initialData?.platform || 'FACEBOOK');
+    const [platform, setPlatform] = useState(initialData?.platform || defaultPlatform || 'FACEBOOK');
     const [formData, setFormData] = useState({
         profileName: initialData?.profileName || '',
         apiKey: initialData?.details?.apiKey || initialData?.details?.accessToken || initialData?.details?.token || '',
@@ -60,14 +66,17 @@ export default function SocialMediaForm({ initialData, onSuccess }) {
                 apiKey: initialData.details?.apiKey || initialData.details?.accessToken || initialData.details?.token || '',
                 apiSecret: initialData.details?.apiSecret || initialData.details?.pageId || initialData.details?.secret || '',
             });
+        } else if (defaultPlatform) {
+            setPlatform(defaultPlatform);
         }
-    }, [initialData]);
+    }, [initialData, defaultPlatform]);
 
     const handleChange = (field, value) => {
         setFormData(prev => ({ ...prev, [field]: value }));
     };
 
-    const isFormValid = formData.profileName && formData.apiKey && (platform === 'TWITTER' || platform === 'LINKEDIN' || platform === 'YOUTUBE' ? true : formData.apiSecret);
+    const isSecretOptional = ['TWITTER', 'LINKEDIN', 'YOUTUBE', 'TIKTOK', 'PINTEREST', 'REDDIT'].includes(platform);
+    const isFormValid = formData.profileName && formData.apiKey && (isSecretOptional ? true : formData.apiSecret);
 
     const handleTestConnection = async () => {
         if (!workspaceId) return;

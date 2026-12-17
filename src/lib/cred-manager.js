@@ -567,6 +567,106 @@ async function testGeneric(credentials) {
 // ─────────────────────────────────────────────────────────────────────────────
 // Platform Registry — map platform name → tester function
 // ─────────────────────────────────────────────────────────────────────────────
+/**
+ * Google Calendar API
+ * Required keys: access_token / accessToken
+ */
+async function testGoogleCalendar(credentials) {
+    const token = (credentials.accessToken || credentials.access_token || credentials.token || '').trim();
+    if (!token) {
+        return testGoogle(credentials);
+    }
+
+    const { ok, data } = await fetchWithTimeout(
+        'https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=1',
+        { headers: { Authorization: `Bearer ${token}` } }
+    );
+
+    if (ok) {
+        const primary = data?.items?.[0]?.summary || credentials.email || 'Google Calendar';
+        return {
+            success: true,
+            message: `Google Calendar connected (${primary})`,
+            data: { ...data, profileName: primary },
+        };
+    }
+
+    return testGoogle(credentials);
+}
+
+/**
+ * TikTok Open API
+ * Required keys: apiKey / accessToken
+ */
+async function testTikTok(credentials) {
+    const token = (credentials.apiKey || credentials.accessToken || credentials.access_token || credentials.token || '').trim();
+    if (!token) return { success: false, message: 'Missing Access Token in credentials' };
+
+    const { ok, data } = await fetchWithTimeout(
+        'https://open.tiktokapis.com/v2/user/info/?fields=open_id,display_name,avatar_url',
+        { headers: { Authorization: `Bearer ${token}` } }
+    );
+
+    if (ok && data?.data?.user) {
+        const user = data.data.user;
+        return {
+            success: true,
+            message: `Connected as ${user.display_name || user.open_id}`,
+            data: { ...user, profileName: user.display_name, profileImage: user.avatar_url },
+        };
+    }
+
+    return { success: false, message: data?.error?.message || 'TikTok connection failed', data };
+}
+
+/**
+ * Pinterest API v5
+ * Required keys: apiKey / accessToken
+ */
+async function testPinterest(credentials) {
+    const token = (credentials.apiKey || credentials.accessToken || credentials.access_token || credentials.token || '').trim();
+    if (!token) return { success: false, message: 'Missing Access Token in credentials' };
+
+    const { ok, data } = await fetchWithTimeout(
+        'https://api.pinterest.com/v5/user_account',
+        { headers: { Authorization: `Bearer ${token}` } }
+    );
+
+    if (ok && data?.username) {
+        return {
+            success: true,
+            message: `Connected as @${data.username}`,
+            data: { ...data, profileName: data.username, profileImage: data.profile_image },
+        };
+    }
+
+    return { success: false, message: data?.message || 'Pinterest connection failed', data };
+}
+
+/**
+ * Reddit OAuth API
+ * Required keys: apiKey / accessToken
+ */
+async function testReddit(credentials) {
+    const token = (credentials.apiKey || credentials.accessToken || credentials.access_token || credentials.token || '').trim();
+    if (!token) return { success: false, message: 'Missing Access Token in credentials' };
+
+    const { ok, data } = await fetchWithTimeout(
+        'https://oauth.reddit.com/api/v1/me',
+        { headers: { Authorization: `Bearer ${token}`, 'User-Agent': 'devlomatix-connector/1.0' } }
+    );
+
+    if (ok && data?.name) {
+        return {
+            success: true,
+            message: `Connected as u/${data.name}`,
+            data: { ...data, profileName: data.name, profileImage: data.icon_img },
+        };
+    }
+
+    return { success: false, message: data?.message || 'Reddit connection failed', data };
+}
+
 const PLATFORM_TESTERS = {
     FACEBOOK:   testFacebook,
     INSTAGRAM:  testInstagram,
@@ -575,8 +675,12 @@ const PLATFORM_TESTERS = {
     LINKEDIN:   testLinkedIn,
     WHATSAPP:   testWhatsApp,
     YOUTUBE:    testYouTube,
+    TIKTOK:     testTikTok,
+    PINTEREST:  testPinterest,
+    REDDIT:     testReddit,
     GOOGLE:     testGoogle,
     GMAIL:      testGoogle,
+    GOOGLE_CALENDAR: testGoogleCalendar,
     GEMINI:     testGemini,
     OPENROUTER: testOpenRouter,
     GOOGLE_PLACES: testGooglePlaces,

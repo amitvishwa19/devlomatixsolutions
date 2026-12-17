@@ -19,7 +19,14 @@ export async function GET(request) {
 
     try {
         const state = JSON.parse(Buffer.from(stateBase64, 'base64').toString());
-        const { workspaceId, userId, returnTo } = state;
+        const { workspaceId, userId, returnTo, service = 'google' } = state;
+
+        const platformMap = {
+            gmail: { platform: 'GMAIL', label: 'Gmail' },
+            google_calendar: { platform: 'GOOGLE_CALENDAR', label: 'GoogleCalendar' },
+            google: { platform: 'GOOGLE', label: 'Google' },
+        };
+        const { platform, label } = platformMap[service] || platformMap.google;
 
         const redirectUri = `${process.env.NEXTAUTH_URL}/api/connect/google/callback`;
 
@@ -67,9 +74,9 @@ export async function GET(request) {
             where: {
                 id: (await db.credentials.findFirst({
                     where: {
-                        platform: 'GOOGLE',
+                        platform,
                         workspaceId,
-                        profile: `Google-${profile.email}`
+                        profile: `${label}-${profile.email}`
                     }
                 }))?.id || 'placeholder-id-that-wont-match'
             },
@@ -79,10 +86,10 @@ export async function GET(request) {
                 userInfo: profile
             },
             create: {
-                platform: 'GOOGLE',
+                platform,
                 userId,
                 workspaceId,
-                profile: `Google-${profile.email}`,
+                profile: `${label}-${profile.email}`,
                 type: 'cloud',
                 status: 'connected',
                 credentials: { enc: encryptedDetails },
